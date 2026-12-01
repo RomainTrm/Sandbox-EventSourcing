@@ -7,25 +7,24 @@ namespace Sandbox.DCB.Full.Commands;
 
 public class CreateBuyingOrderDecider(CreateBuyingOrder command) : IDecider<CreateBuyingOrderDecider.Event, CreateBuyingOrderDecider.State>
 {
-    /// <summary>The events this decision reads.</summary>
+    /// <summary>The events this decision reads: anything that creates the order or brings an item into the store.</summary>
     [JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]
-    public union Event(BuyingOrderCreated, ItemBought) : IEvent;
+    public union Event(BuyingOrderCreated, TransferOrderCreated, ItemBought) : IEvent;
 
     public sealed record State(bool OrderExists, IReadOnlySet<ItemId> ExistingItems) : IDeciderState<State, Event>
     {
         public static State InitialState => new(false, new HashSet<ItemId>());
 
+        // The query only selects tags of the command's store, so every loaded event belongs to it.
         public State ApplyEvent(Event evt) => evt switch
         {
-            BuyingOrderCreated => this with { OrderExists = true },
+            BuyingOrderCreated or TransferOrderCreated => this with { OrderExists = true },
             ItemBought bought => this with { ExistingItems = new HashSet<ItemId>(ExistingItems) { bought.ItemId } },
         };
     }
 
-    public string GetTenant() => command.StoreId.Value;
-
     public IReadOnlyList<EventStore.Tag> BuildQuery() =>
-        [Tags.Order(command.OrderId), ..command.NewItems.Select(newItem => Tags.Item(newItem.Id))];
+        [Tags.Order(command.StoreId, command.OrderId), ..command.NewItems.Select(newItem => Tags.Item(command.StoreId, newItem.Id))];
 
     public IEnumerable<EventStore.EventToSave<IEvent>> Decide(State state)
     {
@@ -36,13 +35,13 @@ public class CreateBuyingOrderDecider(CreateBuyingOrder command) : IDecider<Crea
         if (existingItems.Count > 0)
             throw new InvalidOperationException($"Items {string.Join(", ", existingItems.Select(item => item.Id.Value))} already exist in store {command.StoreId.Value}.");
 
-        var orderTag = Tags.Order(command.OrderId);
+        var orderTag = Tags.Order(command.StoreId, command.OrderId);
         return
         [
-            new(new BuyingOrderCreated(command.OrderId, command.NewItems.Select(newItem => newItem.Id).ToList()), [orderTag]),
+            new(new BuyingOrderCreated(command.StoreId, command.OrderId, command.NewItems.Select(newItem => newItem.Id).ToList()), [orderTag]),
             ..command.NewItems.Select(newItem => new EventStore.EventToSave<IEvent>(
-                new ItemBought(newItem.Id, command.OrderId, newItem.Description, newItem.Price),
-                [Tags.Item(newItem.Id), orderTag])),
+                new ItemBought(command.StoreId, newItem.Id, command.OrderId, newItem.Description, newItem.Price),
+                [Tags.Item(command.StoreId, newItem.Id), orderTag])),
         ];
     }
 }

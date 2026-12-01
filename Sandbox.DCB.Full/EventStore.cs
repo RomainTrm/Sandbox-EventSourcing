@@ -42,8 +42,8 @@ public class EventStore(INotTransactionConnection connection, EventBus eventBus)
         return JsonSerializer.Serialize(concrete, concrete.GetType(), JsonSerializerOptions);
     }
 
-    /// <summary>Identifies an event stream inside a tenant, e.g. ("item", "42").</summary>
-    public record Tag(string Name, string Id);
+    /// <summary>Identifies an event stream inside a tenant, e.g. ("store1", "item", "42"). A query or an event can span tenants.</summary>
+    public record Tag(string Tenant, string Name, string Id);
 
     /// <summary>Matches events whose type is one of <see cref="Types"/> (any type when empty) and that carry any of <see cref="Tags"/>.</summary>
     public record Query(List<Tag> Tags, List<Type> Types);
@@ -61,13 +61,12 @@ public class EventStore(INotTransactionConnection connection, EventBus eventBus)
         EXISTS (
             SELECT 1 FROM dcb_flags_full f
             WHERE f.event_id = e.id
-              AND f.database = @database
-              AND (f.aggregate_name, f.aggregate_id) IN (SELECT * FROM unnest(@names, @ids))
+              AND (f.database, f.aggregate_name, f.aggregate_id) IN (SELECT * FROM unnest(@databases, @names, @ids))
         )
         AND (cardinality(@types) = 0 OR e.event_type = ANY(@types))
         """;
 
-    private static Dictionary<string, object> QueryParameters(string tenantId, Query query)
+    private static Dictionary<string, object> QueryParameters(Query query)
     {
         if (query.Tags.Count == 0)
             throw new ArgumentException("A query needs at least one tag.", nameof(query));
@@ -75,8 +74,8 @@ public class EventStore(INotTransactionConnection connection, EventBus eventBus)
         var tags = query.Tags.Distinct().ToList();
         return new Dictionary<string, object>
         {
-            { "database", tenantId },
             // Npgsql takes arrays natively, so Dapper sends each one as a single text[] parameter.
+            { "databases", tags.Select(tag => tag.Tenant).ToArray() },
             { "names", tags.Select(tag => tag.Name).ToArray() },
             { "ids", tags.Select(tag => tag.Id).ToArray() },
             { "types", query.Types.Select(type => type.Name).Distinct().ToArray() },
@@ -84,7 +83,7 @@ public class EventStore(INotTransactionConnection connection, EventBus eventBus)
     }
 
     /// <summary>Loads every event matching the query, and the pointer to pass back to <see cref="SaveEvents{TEvent}"/>.</summary>
-    public async Task<LoadResult<TEvent>> LoadEvents<TEvent>(string tenantId, Query query)
+    public async Task<LoadResult<TEvent>> LoadEvents<TEvent>(Query query)
         where TEvent : IEvent
     {
         var rows = await connection.QueryAll<Row>($"""
@@ -93,7 +92,7 @@ public class EventStore(INotTransactionConnection connection, EventBus eventBus)
                 WHERE {MatchesQuery}
                 ORDER BY e.id
             """,
-            QueryParameters(tenantId, query));
+            QueryParameters(query));
 
         return new LoadResult<TEvent>(
             rows.Select(row => JsonSerializer.Deserialize<TEvent>(row.Data, JsonSerializerOptions)!).ToList(),
@@ -102,12 +101,12 @@ public class EventStore(INotTransactionConnection connection, EventBus eventBus)
 
     /// <summary>
     /// Appends the events if no event matching <paramref name="query"/> was appended after <paramref name="pointer"/>,
-    /// otherwise throws <see cref="AppendConditionFailedException"/>. Saves of a tenant are serialized by an advisory lock.
+    /// otherwise throws <see cref="AppendConditionFailedException"/>. Saves touching a tenant are serialized by an advisory lock.
     /// </summary>
-    public async Task SaveEvents<TEvent>(string tenantId, Query query, int pointer, IEnumerable<EventToSave<TEvent>> eventsToSave)
+    public async Task SaveEvents<TEvent>(Query query, int pointer, IEnumerable<EventToSave<TEvent>> eventsToSave)
         where TEvent : IEvent
     {
-        var queryParameters = QueryParameters(tenantId, query);
+        var queryParameters = QueryParameters(query);
         var events = eventsToSave
             .Select(evt => evt with { Tags = evt.Tags.Distinct().ToList() })
             .ToList();
@@ -120,13 +119,21 @@ public class EventStore(INotTransactionConnection connection, EventBus eventBus)
             .SelectMany((evt, index) => evt.Tags.Select(tag => (EventPosition: index + 1, Tag: tag)))
             .ToList();
 
+        // Every tenant the query reads or the events are written to, in a fixed order so two saves can't deadlock.
+        var tenants = query.Tags.Concat(events.SelectMany(evt => evt.Tags))
+            .Select(tag => tag.Tenant)
+            .Distinct()
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
         await using var transaction = await connection.BeginTransaction();
 
-        // Held until commit or rollback: the check below and the insert can't interleave with another save of the tenant.
-        // Under READ COMMITTED, the check runs after the lock is granted, so it sees what the previous holder committed.
-        await transaction.Execute(
-            "SELECT pg_advisory_xact_lock(hashtext(@database))",
-            new Dictionary<string, object> { { "database", tenantId } });
+        // Held until commit or rollback: the check below and the insert can't interleave with another save touching one of these tenants.
+        // Under READ COMMITTED, the check runs after the locks are granted, so it sees what the previous holder committed.
+        foreach (var tenant in tenants)
+            await transaction.Execute(
+                "SELECT pg_advisory_xact_lock(hashtext(@database))",
+                new Dictionary<string, object> { { "database", tenant } });
 
         var currentPointer = await transaction.QueryFirst<int>(
             $"SELECT COALESCE(MAX(e.id), 0) FROM dcb_events_full e WHERE {MatchesQuery}",
@@ -147,16 +154,16 @@ public class EventStore(INotTransactionConnection connection, EventBus eventBus)
                     SELECT id, event_type, data::jsonb FROM new_events
                 )
                 INSERT INTO dcb_flags_full (database, aggregate_name, aggregate_id, event_id)
-                SELECT @database, f.name, f.id, e.id
-                FROM unnest(@eventPositions, @names, @ids) AS f(event_position, name, id)
+                SELECT f.database, f.name, f.id, e.id
+                FROM unnest(@eventPositions, @databases, @names, @ids) AS f(event_position, database, name, id)
                 JOIN new_events e ON e.position = f.event_position
             """,
             new Dictionary<string, object>
             {
-                { "database", tenantId },
                 { "eventTypes", events.Select(evt => Unwrap(evt.Event).GetType().Name).ToArray() },
                 { "data", events.Select(evt => Serialize(evt.Event)).ToArray() },
                 { "eventPositions", flags.Select(flag => flag.EventPosition).ToArray() },
+                { "databases", flags.Select(flag => flag.Tag.Tenant).ToArray() },
                 { "names", flags.Select(flag => flag.Tag.Name).ToArray() },
                 { "ids", flags.Select(flag => flag.Tag.Id).ToArray() },
             });
@@ -166,6 +173,6 @@ public class EventStore(INotTransactionConnection connection, EventBus eventBus)
         // Dispatch only once the save is committed: a failed append condition throws above and reaches no handler.
         foreach (var evt in events)
         foreach (var tag in evt.Tags)
-            await eventBus.Dispatch(tenantId, tag.Id, Unwrap(evt.Event));
+            await eventBus.Dispatch(tag.Tenant, tag.Id, Unwrap(evt.Event));
     }
 }

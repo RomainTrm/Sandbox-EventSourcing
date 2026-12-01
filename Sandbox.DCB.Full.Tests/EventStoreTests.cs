@@ -28,17 +28,16 @@ public class EventStoreTests : IAsyncLifetime
     }
 
     private static string NewTenant() => $"tenant-{Guid.NewGuid()}";
-    private static Tag NewTag(string name = TagName, string? id = null) => new(name, id ?? Guid.NewGuid().ToString());
+    private Tag NewTag(string name = TagName, string? id = null, string? tenant = null) => new(tenant ?? _tenant, name, id ?? Guid.NewGuid().ToString());
     private static Query AnyType(params Tag[] tags) => new([..tags], []);
     private static Query OfTypes(Tag[] tags, params Type[] types) => new([..tags], [..types]);
     private static EventToSave<TestEvent> On(TestEvent evt, params Tag[] tags) => new(evt, [..tags]);
 
-    private Task<LoadResult<TestEvent>> Load(Query query, string? tenant = null) =>
-        _store.LoadEvents<TestEvent>(tenant ?? _tenant, query);
+    private Task<LoadResult<TestEvent>> Load(Query query) => _store.LoadEvents<TestEvent>(query);
 
     /// <summary>Saves with the pointer freshly loaded for the query.</summary>
     private async Task Append(Query query, params EventToSave<TestEvent>[] events) =>
-        await _store.SaveEvents(_tenant, query, (await Load(query)).Pointer, events);
+        await _store.SaveEvents(query, (await Load(query)).Pointer, events);
 
     // --- Load ---
 
@@ -122,10 +121,47 @@ public class EventStoreTests : IAsyncLifetime
         var tag = NewTag();
         await Append(AnyType(tag), On(new ItemAdded("apple"), tag));
 
-        var result = await Load(AnyType(tag), NewTenant());
+        // Same name and id, another tenant.
+        var result = await Load(AnyType(tag with { Tenant = NewTenant() }));
 
         Assert.Empty(result.Events);
         Assert.Equal(0, result.Pointer);
+    }
+
+    [Fact]
+    public async Task LoadEvents_DoesNotCrossPairTenantsAndTags()
+    {
+        var otherTenant = NewTenant();
+        var itemA = NewTag("item");
+        var itemB = NewTag("item", tenant: otherTenant);
+        await Append(AnyType(itemB), On(new ItemAdded("apple"), itemB));
+
+        // Requesting (_tenant, item, B) and (otherTenant, item, A) must not match (otherTenant, item, B).
+        Assert.Empty((await Load(AnyType(itemA with { Id = itemB.Id }, itemB with { Id = itemA.Id }))).Events);
+    }
+
+    [Fact]
+    public async Task SaveEvents_EventTaggedInSeveralTenants_CanBeLoadedFromEach()
+    {
+        var from = NewTag();
+        var to = NewTag(tenant: NewTenant());
+
+        await Append(AnyType(from, to), On(new ItemTransferred(from.Id, to.Id), from, to));
+
+        Assert.Equal([new ItemTransferred(from.Id, to.Id)], (await Load(AnyType(from))).Events);
+        Assert.Equal([new ItemTransferred(from.Id, to.Id)], (await Load(AnyType(to))).Events);
+    }
+
+    [Fact]
+    public async Task SaveEvents_EventAppendedInAnotherTenantOfTheQuery_InvalidatesPointer()
+    {
+        var tag = NewTag();
+        var other = NewTag(tenant: NewTenant());
+        var stale = await Load(AnyType(tag, other));
+        await Append(AnyType(other), On(new ItemAdded("pear"), other));
+
+        await Assert.ThrowsAsync<AppendConditionFailedException>(() =>
+            _store.SaveEvents(AnyType(tag, other), stale.Pointer, [On(new ItemAdded("apple"), tag)]));
     }
 
     [Fact]
@@ -157,7 +193,7 @@ public class EventStoreTests : IAsyncLifetime
     {
         var tag = NewTag();
 
-        await _store.SaveEvents(_tenant, AnyType(tag), 0, [On(new ItemAdded("apple"), tag)]);
+        await _store.SaveEvents(AnyType(tag), 0, [On(new ItemAdded("apple"), tag)]);
 
         Assert.Equal([new ItemAdded("apple")], (await Load(AnyType(tag))).Events);
     }
@@ -195,7 +231,7 @@ public class EventStoreTests : IAsyncLifetime
         await Append(AnyType(tag), On(new ItemAdded("apple"), tag));
 
         await Assert.ThrowsAsync<AppendConditionFailedException>(() =>
-            _store.SaveEvents(_tenant, AnyType(tag), stale.Pointer, [On(new ItemAdded("pear"), tag)]));
+            _store.SaveEvents(AnyType(tag), stale.Pointer, [On(new ItemAdded("pear"), tag)]));
 
         Assert.Equal([new ItemAdded("apple")], (await Load(AnyType(tag))).Events);
     }
@@ -208,7 +244,7 @@ public class EventStoreTests : IAsyncLifetime
         var loaded = await Load(AnyType(tag));
         await Append(AnyType(other), On(new ItemAdded("pear"), other));
 
-        await _store.SaveEvents(_tenant, AnyType(tag), loaded.Pointer, [On(new ItemAdded("apple"), tag)]);
+        await _store.SaveEvents(AnyType(tag), loaded.Pointer, [On(new ItemAdded("apple"), tag)]);
 
         Assert.Equal([new ItemAdded("apple")], (await Load(AnyType(tag))).Events);
     }
@@ -221,7 +257,7 @@ public class EventStoreTests : IAsyncLifetime
         var loaded = await Load(query);
         await Append(AnyType(tag), On(new ItemRemoved("apple"), tag));
 
-        await _store.SaveEvents(_tenant, query, loaded.Pointer, [On(new ItemAdded("pear"), tag)]);
+        await _store.SaveEvents(query, loaded.Pointer, [On(new ItemAdded("pear"), tag)]);
 
         Assert.Equal([new ItemRemoved("apple"), new ItemAdded("pear")], (await Load(AnyType(tag))).Events);
     }
@@ -233,7 +269,7 @@ public class EventStoreTests : IAsyncLifetime
         await Append(AnyType(tag), On(new ItemAdded("apple"), tag));
         var loaded = await Load(AnyType(tag));
 
-        await _store.SaveEvents(_tenant, AnyType(tag), loaded.Pointer, [On(new ItemRemoved("apple"), tag)]);
+        await _store.SaveEvents(AnyType(tag), loaded.Pointer, [On(new ItemRemoved("apple"), tag)]);
 
         Assert.Equal([new ItemAdded("apple"), new ItemRemoved("apple")], (await Load(AnyType(tag))).Events);
     }
@@ -252,7 +288,7 @@ public class EventStoreTests : IAsyncLifetime
         var tag = NewTag();
 
         await Assert.ThrowsAsync<ArgumentException>(() =>
-            _store.SaveEvents(_tenant, AnyType(), 0, [On(new ItemAdded("apple"), tag)]));
+            _store.SaveEvents(AnyType(), 0, [On(new ItemAdded("apple"), tag)]));
     }
 
     [Fact]
@@ -261,7 +297,7 @@ public class EventStoreTests : IAsyncLifetime
         var tag = NewTag();
 
         await Assert.ThrowsAsync<ArgumentException>(() =>
-            _store.SaveEvents(_tenant, AnyType(tag), 0, [On(new ItemAdded("apple"))]));
+            _store.SaveEvents(AnyType(tag), 0, [On(new ItemAdded("apple"))]));
     }
 
     [Fact]
@@ -269,7 +305,7 @@ public class EventStoreTests : IAsyncLifetime
     {
         var tag = NewTag();
 
-        await _store.SaveEvents<TestEvent>(_tenant, AnyType(tag), 0, []);
+        await _store.SaveEvents<TestEvent>(AnyType(tag), 0, []);
 
         Assert.Empty((await Load(AnyType(tag))).Events);
     }
@@ -283,7 +319,7 @@ public class EventStoreTests : IAsyncLifetime
         var store = new EventStore(_connection, new EventBus([handler]));
         var tag = NewTag();
 
-        await store.SaveEvents(_tenant, AnyType(tag), 0, [On(new ItemAdded("apple"), tag), On(new ItemRemoved("apple"), tag)]);
+        await store.SaveEvents(AnyType(tag), 0, [On(new ItemAdded("apple"), tag), On(new ItemRemoved("apple"), tag)]);
 
         Assert.Equal(
             [(_tenant, tag.Id, new ItemAdded("apple")), (_tenant, tag.Id, new ItemRemoved("apple"))],
@@ -299,9 +335,24 @@ public class EventStoreTests : IAsyncLifetime
         var to = NewTag();
         var transferred = new ItemTransferred(from.Id, to.Id);
 
-        await store.SaveEvents(_tenant, AnyType(from, to), 0, [On(transferred, from, to)]);
+        await store.SaveEvents(AnyType(from, to), 0, [On(transferred, from, to)]);
 
         Assert.Equal([(_tenant, from.Id, transferred), (_tenant, to.Id, transferred)], handler.Received);
+    }
+
+    [Fact]
+    public async Task SaveEvents_EventTaggedInSeveralTenants_IsDispatchedToEachTagsTenant()
+    {
+        var handler = new RecordingHandler();
+        var store = new EventStore(_connection, new EventBus([handler]));
+        var otherTenant = NewTenant();
+        var from = NewTag();
+        var to = NewTag(tenant: otherTenant);
+        var transferred = new ItemTransferred(from.Id, to.Id);
+
+        await store.SaveEvents(AnyType(from, to), 0, [On(transferred, from, to)]);
+
+        Assert.Equal([(_tenant, from.Id, transferred), (otherTenant, to.Id, transferred)], handler.Received);
     }
 
     [Fact]
@@ -313,7 +364,7 @@ public class EventStoreTests : IAsyncLifetime
         var store = new EventStore(_connection, new EventBus([handler]));
 
         await Assert.ThrowsAsync<AppendConditionFailedException>(() =>
-            store.SaveEvents(_tenant, AnyType(tag), 0, [On(new ItemAdded("pear"), tag)]));
+            store.SaveEvents(AnyType(tag), 0, [On(new ItemAdded("pear"), tag)]));
 
         Assert.Empty(handler.Received);
     }
@@ -325,7 +376,7 @@ public class EventStoreTests : IAsyncLifetime
         var store = new EventStore(_connection, new EventBus([handler]));
         var tag = NewTag();
 
-        await store.SaveEvents(_tenant, AnyType(tag), 0, [On(new ItemAdded("apple"), tag)]);
+        await store.SaveEvents(AnyType(tag), 0, [On(new ItemAdded("apple"), tag)]);
 
         Assert.Equal(0, handler.Calls);
     }

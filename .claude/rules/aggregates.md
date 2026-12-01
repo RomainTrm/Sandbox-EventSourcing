@@ -27,6 +27,7 @@ paths:
 
 - Each aggregate's events are `sealed record`s that implement `IEvent`, grouped in a C# `union` that also implements `IEvent` and is marked `[JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]`. For example, `union OrderEvent(BuyingOrderCreated) : IEvent` in `Aggregates/Order.cs`.
   - A union serializes as its case, with no discriminator. The structural classifier picks the case from the JSON property names, so **two cases of a union must not have the same shape**, or deserialization throws.
+  - If one case's property names are a superset of another's (`TransferOrderCreated` ⊇ `BuyingOrderCreated`), the classifier rejects the union at first use. Mark the extra property of the superset case `[property: JsonRequired]`. Putting `[JsonUnmappedMemberHandling(Disallow)]` on the smaller case doesn't help.
   - `SaveRequest` unwraps a union (`IUnion.Value`) before dispatching, so handlers subscribe to the case type (`IEventHandler<ItemBought>`).
   - `EventStore` also still supports the older `closed record` + `[JsonPolymorphic]` hierarchy, which `EventStoreTests.cs` uses.
 - An aggregate keeps all of its state in a nested `sealed record State`, with `Initial(id)` and `Apply(evt)`, which switches on the union. `Rehydrate` folds the loaded events over `State.Initial`, and the decision methods read `_state`.

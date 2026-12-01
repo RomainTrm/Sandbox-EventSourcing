@@ -8,24 +8,22 @@ public class CreateBuyingOrderDecider(CreateBuyingOrder command) : IDecider<Crea
 {
     public sealed record State(bool OrderExists, IReadOnlySet<ItemId> ExistingItems);
 
-    public string GetTenant() => command.StoreId.Value;
-
     public IReadOnlyList<Stream> BuildQuery() =>
-        [Streams.Order(command.OrderId), ..command.NewItems.Select(newItem => Streams.Item(newItem.Id))];
+        [Streams.Order(command.StoreId, command.OrderId), ..command.NewItems.Select(newItem => Streams.Item(command.StoreId, newItem.Id))];
 
     public State Rehydrate(LoadedStreams streams)
     {
-        var orderExists = streams.Get(Streams.Order(command.OrderId)).Any(evt => evt switch
+        var orderExists = streams.Get(Streams.Order(command.StoreId, command.OrderId)).Any(evt => evt switch
         {
-            BuyingOrderCreated => true,
-            ItemBought => false,
+            BuyingOrderCreated or TransferOrderCreated or TransferOrderCancelled => true,
+            ItemBought or ItemReserved or ItemReleased => false,
         });
 
         var existingItems = command.NewItems
             .Select(newItem => newItem.Id)
-            .Where(itemId => streams.Get(Streams.Item(itemId)).Any(evt => evt switch
+            .Where(itemId => streams.Get(Streams.Item(command.StoreId, itemId)).Any(evt => evt switch
             {
-                ItemBought => true,
+                ItemBought or ItemReserved or ItemReleased => true,
             }))
             .ToHashSet();
 
@@ -42,13 +40,13 @@ public class CreateBuyingOrderDecider(CreateBuyingOrder command) : IDecider<Crea
             throw new InvalidOperationException(
                 $"Items {string.Join(", ", existingItems.Select(item => item.Id.Value))} already exist in store {command.StoreId.Value}.");
 
-        var orderTag = Streams.Order(command.OrderId).Tag;
+        var orderTag = Streams.Order(command.StoreId, command.OrderId).Tag;
         return
         [
             new(new BuyingOrderCreated(command.OrderId, command.NewItems.Select(newItem => newItem.Id).ToList()), [orderTag]),
             ..command.NewItems.Select(newItem => new EventStore.EventToSave<IEvent>(
                 new ItemBought(newItem.Id, command.OrderId, newItem.Description, newItem.Price),
-                [Streams.Item(newItem.Id).Tag, orderTag])),
+                [Streams.Item(command.StoreId, newItem.Id).Tag, orderTag])),
         ];
     }
 }
