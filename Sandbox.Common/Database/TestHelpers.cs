@@ -3,15 +3,28 @@ using Npgsql;
 
 namespace Sandbox.Common.Database;
 
-public class NotDisposableDatabaseConnection(TransactionDatabaseConnection connection) : DatabaseConnection(connection.NpgsqlConnection), ITransactionConnection, INotTransactionConnection
+/// <param name="isRoot">
+/// The connection created by <see cref="ImplicitRollbackTransactionConnectionFactory"/>: disposing it rolls back the
+/// transaction and closes the underlying connection, so the rows it wrote stop holding locks. Nested connections only
+/// mark themselves disposed.
+/// </param>
+public class NotDisposableDatabaseConnection(TransactionDatabaseConnection connection, bool isRoot = false) : DatabaseConnection(connection.NpgsqlConnection), ITransactionConnection, INotTransactionConnection
 {
     private bool Disposed { get; set; }
     private List<NotDisposableDatabaseConnection> SubConnections { get; } = [];
 
     void IDisposable.Dispose()
     {
-        SubConnections.ForEach(subConnection => subConnection.EnsureAllDisposed());
-        Disposed = true;
+        try
+        {
+            SubConnections.ForEach(subConnection => subConnection.EnsureAllDisposed());
+        }
+        finally
+        {
+            Disposed = true;
+            // Disposing the transaction without a commit rolls it back.
+            if (isRoot) ((IDisposable)connection).Dispose();
+        }
     }
 
     ValueTask IAsyncDisposable.DisposeAsync()
@@ -61,7 +74,7 @@ public class ImplicitRollbackTransactionConnectionFactory(DatabaseConfig config)
         await connection.NpgsqlConnection.OpenAsync();
         var transaction = await connection.NpgsqlConnection.BeginTransactionAsync(IsolationLevel.RepeatableRead);
         var transactionConnection = new TransactionDatabaseConnection(connection.NpgsqlConnection, transaction, true);
-        return new NotDisposableDatabaseConnection(transactionConnection);
+        return new NotDisposableDatabaseConnection(transactionConnection, isRoot: true);
     }
 
     void IDisposable.Dispose() => _dataSource.Dispose();
