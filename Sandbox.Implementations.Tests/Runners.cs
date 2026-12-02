@@ -16,7 +16,7 @@ public class Runners : IEnumerable<object[]>
     private readonly List<TestCase> _testCases =
     [
         new("AggregatesRunner", cf => new AggregatesRunner(new StubConnectionFactory(cf))),
-        new("DcbLiteRunner", cf => new DcbLiteRunner(new StubConnectionFactory(cf))),
+        // new("DcbLiteRunner", cf => new DcbLiteRunner(new StubConnectionFactory(cf))),
         new("DcbFullRunner", cf => new DcbFullRunner(new StubConnectionFactory(cf))),
     ];
 

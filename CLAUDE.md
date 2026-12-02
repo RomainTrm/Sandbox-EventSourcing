@@ -4,12 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Goal
 
-Implement the **same business problem** several times, once per CQRS/ES strategy, to compare them. The business rules are in `README.md`: stores buy and sell items to customers through orders, each store sells only from its own inventory, and an item moving between inventories gets a new identity that keeps the old one for traceability.
+Implement the **same business problem** several times, once per CQRS/ES strategy, to compare them. The business rules are in `README.md`: stores buy and sell items to customers through orders, each store sells only from its own inventory, and an item moving between inventories gets a new identity that keeps the old one for traceability.  
 
 ## Solution layout
 
 - **`Sandbox.Common`** holds the **public contracts** that every implementation shares: commands (`Commands/`, implementing `ICommand`), read models (`Readmodels/`), the `EventBus` that dispatches events to `IEventHandler<T>`s, and the database infrastructure (`Database/`). It must stay strategy-agnostic, so never put strategy-specific types here. Unit tests for its own code (like `EventBusTests.cs`) go in **`Sandbox.Common.Tests`**.
-- **One project per strategy**, for example `Sandbox.Aggregates` (classical aggregates) and later a DCB implementation. Each one implements the commands and read models from `Sandbox.Common` in its own style. Each has its own rules file under `.claude/rules/` that is scoped to its folder. **Follow that file when working in the project.** A new strategy gets a new project in the `/Implemetations/` solution folder of `Sandbox-EventSourcing.slnx` (the folder name is misspelled) and a new rules file.
+- **One project per strategy**: `Sandbox.Aggregates` (classical aggregates), `Sandbox.DCB.Full` and `Sandbox.DCB.Lite` (DCB). Each one implements the commands and read models from `Sandbox.Common` in its own style. Each has its own rules file under `.claude/rules/` that is scoped to its folder. **Follow that file when working in the project.** A new strategy gets a new project in the `/Implementations/` solution folder of `Sandbox-EventSourcing.slnx` and a new rules file.
+- **`Sandbox.DCB.Lite` (and `Sandbox.DCB.Lite.Tests`) is abandoned for now** (see `adrs/DCB event store.md`). Ignore it: don't implement new commands or read models in it, don't update it when shared contracts change, and don't use it as a reference. Work on DCB goes in `Sandbox.DCB.Full`. Only touch the lite project when explicitly asked.
 - **`Sandbox.Updater`** is a console app that applies SQL migrations to Postgres.
 - **Tests**: every implementation must pass a **common integration test suite** that is written against the public contracts only. Each implementation's test project runs that suite against its own implementation. Tests specific to one implementation's internals (like `Sandbox.Aggregates.Tests/EventStoreTests.cs`) go in that implementation's test project.
 

@@ -2,13 +2,17 @@
 
 Several implementations of the same problem to explore and compare some event sourcing strategies.
 
-## Problem and strategies
+## Business problem
 
 The app allow a ``store`` for buying and selling ``item``s to ``customer``s.  
 Every buying/selling is expressed in the form of an ``order``. An ``order`` can include as many ``item``s as needed.  
 There are several ``store``s, each manage his own inventory of ``item``s, it can only sell ``item``s from his own inventory.  
 A ``store`` can buy ``item``s to another ``store`` through a dedicated ``order``.  
 When an ``item`` moves from one inventory to another, it should be considered as a new ``item`` with a new identity, old identity is saved in a property of the ``item`` for traceability. 
+
+## Strategies
+
+Learnings and decisions made are detailed in the [ADRs](adrs).
 
 ### 1. Classical "Aggregates" approach
 
@@ -19,7 +23,10 @@ This specific implementation seats in ``Sandbox.Aggregates``.
 
 ### 2. Dynamic Consistency Boundary (DCB) approach
 
-To details, [DCB](https://dcb.events/)
+There is no ``aggregate``: each ``event`` is stored once and tagged with every stream it belongs to (an ``order``, an ``item``, ...), so one ``event`` can be shared by several streams.  
+A ``command`` loads only the streams and ``event``s it needs to make its decision, then appends new ``event``s with their tags in one atomic write. That write fails if one of the loaded streams has changed in the meantime.  
+In case of a ``command`` that spans several streams, no orchestration is needed: the consistency boundary is defined by the ``command`` itself, not by an ``aggregate``.  
+More details on [dcb.events](https://dcb.events/).
 
 ## How to run?
 
