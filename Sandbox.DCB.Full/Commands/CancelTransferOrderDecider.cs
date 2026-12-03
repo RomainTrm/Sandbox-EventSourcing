@@ -12,19 +12,20 @@ namespace Sandbox.DCB.Full.Commands;
 /// </summary>
 public class CancelTransferOrderDecider(CancelTransferOrder command) : IDecider<CancelTransferOrderDecider.Event, CancelTransferOrderDecider.State>
 {
-    /// <summary>The events this decision reads: the transfer order's creation and cancellation.</summary>
+    /// <summary>The events this decision reads: the transfer order's creation, cancellation and acceptance.</summary>
     [JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]
-    public union Event(TransferOrderCreated, TransferOrderCancelled) : IEvent;
+    public union Event(TransferOrderCreated, TransferOrderCancelled, TransferOrderAccepted) : IEvent;
 
     /// <param name="Transfer">The source store and items of the transfer order, or null when there is none.</param>
-    public sealed record State((StoreId From, List<ItemId> ItemIds)? Transfer, bool Cancelled) : IDeciderState<State, Event>
+    public sealed record State((StoreId From, List<ItemId> ItemIds)? Transfer, bool Cancelled, bool Accepted) : IDeciderState<State, Event>
     {
-        public static State InitialState => new(null, false);
+        public static State InitialState => new(null, false, false);
 
         public State ApplyEvent(Event evt) => evt switch
         {
             TransferOrderCreated created => this with { Transfer = (created.From, created.ItemIds) },
             TransferOrderCancelled => this with { Cancelled = true },
+            TransferOrderAccepted => this with { Accepted = true },
         };
     }
 
@@ -36,6 +37,8 @@ public class CancelTransferOrderDecider(CancelTransferOrder command) : IDecider<
             throw new InvalidOperationException($"Order {command.OrderId.Value} is not a transfer order of store {command.StoreId.Value}.");
         if (state.Cancelled)
             throw new InvalidOperationException($"Order {command.OrderId.Value} of store {command.StoreId.Value} is already cancelled.");
+        if (state.Accepted)
+            throw new InvalidOperationException($"Order {command.OrderId.Value} of store {command.StoreId.Value} is already accepted.");
 
         var orderTag = Tags.Order(command.StoreId, command.OrderId);
         return

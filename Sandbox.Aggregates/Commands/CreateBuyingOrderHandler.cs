@@ -26,7 +26,7 @@ public class CreateBuyingOrderHandler(IConnectionFactory connectionFactory, Even
             var itemQuery = new EventStore.Query(tenant, ItemAggregate.Name, newItem.Id.Value);
             var itemEvents = await eventStore.LoadEvents<ItemEvent>(itemQuery);
             var item = ItemAggregate.Rehydrate(newItem.Id, itemEvents);
-            var newItemEvents = item.Buy(command.OrderId, newItem.Description, newItem.Price);
+            var newItemEvents = item.BuyFromCustomer(command.StoreId, command.OrderId, newItem.Description, newItem.Price);
             saveRequests.Add(new EventStore.SaveRequest<ItemEvent>(itemQuery, itemEvents.Count, newItemEvents));
         }
 

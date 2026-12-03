@@ -37,6 +37,7 @@ See `adrs/DCB event store.md` (the `dcb_flags_full` option) and [dcb.events](htt
 - **Deciders don't implement `ICommandHandler<>`.** A separate command handler (e.g. `CreateBuyingOrderHandler`, constructor `(IConnectionFactory, EventBus)` so that `Runner` discovers it) doesn't hold state. Its `Handle` builds the `EventStore` (`EventStore.Build(connectionFactory, eventBus)`) and a new decider from the command (`new CreateBuyingOrderDecider(command)`), then calls `decider.Process(eventStore)`.
 - A decider never calls the `EventStore`. `Process` loads the query, rehydrates, decides, and saves with the **same query and the loaded pointer** as the append condition.
 - A decided event can carry tags that aren't in the query. They are written, but they aren't part of the append condition. For example, `CancelTransferOrderDecider` queries only the order tag, which names the items, and tags each `ItemReleased` on its item as well, so later decisions on the item see the release.
+- A query is built from the command alone, so it can't select tags that are only known from loaded events. When a decision needs such data, carry it on an event that is tagged on something the command names. For example, `AcceptTransferOrder` doesn't name the source store, so `ItemReserved`, which is tagged on the order, carries the item's description and price.
 
 ## Event types
 

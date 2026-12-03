@@ -39,9 +39,14 @@ public class CreateBuyingOrderDecider(CreateBuyingOrder command) : IDecider<Crea
         return
         [
             new(new BuyingOrderCreated(command.StoreId, command.OrderId, command.NewItems.Select(newItem => newItem.Id).ToList()), [orderTag]),
-            ..command.NewItems.Select(newItem => new EventStore.EventToSave<IEvent>(
-                new ItemBought(command.StoreId, newItem.Id, command.OrderId, newItem.Description, newItem.Price),
-                [Tags.Item(command.StoreId, newItem.Id), orderTag])),
+            ..command.NewItems.SelectMany(newItem => BuyItem(newItem, orderTag)),
         ];
     }
+
+    /// <summary>An item bought from a customer is received immediately.</summary>
+    private IEnumerable<EventStore.EventToSave<IEvent>> BuyItem(NewItem newItem, EventStore.Tag orderTag) =>
+    [
+        new(new ItemBought(command.StoreId, newItem.Id, command.OrderId, newItem.Description, newItem.Price, null), [Tags.Item(command.StoreId, newItem.Id), orderTag]),
+        new(new ItemReceived(command.StoreId, newItem.Id, command.OrderId), [Tags.Item(command.StoreId, newItem.Id), orderTag]),
+    ];
 }

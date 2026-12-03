@@ -12,27 +12,41 @@ namespace Sandbox.DCB.Full.Commands;
 /// </summary>
 public class CreateTransferOrderDecider(CreateTransferOrder command) : IDecider<CreateTransferOrderDecider.Event, CreateTransferOrderDecider.State>
 {
-    /// <summary>The events this decision reads: what creates an order, and what makes an item exist or be reserved.</summary>
+    /// <summary>The events this decision reads: what creates an order, and what makes an item be in a store or be reserved.</summary>
     [JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]
-    public union Event(BuyingOrderCreated, TransferOrderCreated, ItemBought, ItemReserved, ItemReleased) : IEvent;
+    public union Event(BuyingOrderCreated, TransferOrderCreated, ItemBought, ItemReserved, ItemReleased, ItemSold, ItemReceived) : IEvent;
+
+    public enum ItemStatus { InTransit, Available, Reserved }
+
+    public sealed record ItemState(string Description, decimal Price, ItemStatus Status);
 
     /// <summary>
     /// The order only has to be new: any order event loaded through its tag means it already exists.
-    /// An order tag also brings the item events of that order, so items are keyed by the store each event carries,
-    /// and an item exists when it has an entry, reserved or not.
+    /// An order tag also brings the item events of that order, so items are keyed by the store each event carries.
+    /// A sold item has no entry: it left its store.
     /// </summary>
-    public sealed record State(bool OrderExists, ImmutableDictionary<(StoreId Store, ItemId Item), bool> ReservedItems)
-        : IDeciderState<State, Event>
+    public sealed record State(bool OrderExists, ImmutableDictionary<(StoreId Store, ItemId Item), ItemState> Items) : IDeciderState<State, Event>
     {
-        public static State InitialState => new(false, ImmutableDictionary<(StoreId, ItemId), bool>.Empty);
+        public static State InitialState => new(false, ImmutableDictionary<(StoreId, ItemId), ItemState>.Empty);
 
         public State ApplyEvent(Event evt) => evt switch
         {
             BuyingOrderCreated or TransferOrderCreated => this with { OrderExists = true },
-            ItemBought bought => this with { ReservedItems = ReservedItems.SetItem((bought.StoreId, bought.ItemId), false) },
-            ItemReserved reserved => this with { ReservedItems = ReservedItems.SetItem((reserved.StoreId, reserved.ItemId), true) },
-            ItemReleased released => this with { ReservedItems = ReservedItems.SetItem((released.StoreId, released.ItemId), false) },
+            ItemBought bought => this with
+            {
+                Items = Items.SetItem((bought.StoreId, bought.ItemId), new ItemState(bought.Description, bought.Price, ItemStatus.InTransit)),
+            },
+            ItemReserved reserved => WithStatus(reserved.StoreId, reserved.ItemId, ItemStatus.Reserved),
+            ItemReleased released => WithStatus(released.StoreId, released.ItemId, ItemStatus.Available),
+            ItemSold sold => this with { Items = Items.Remove((sold.StoreId, sold.ItemId)) },
+            ItemReceived received => WithStatus(received.StoreId, received.ItemId, ItemStatus.Available),
         };
+
+        // An order tag can bring an item's event without its ItemBought. Such an item isn't one of the command's, so it is ignored.
+        private State WithStatus(StoreId storeId, ItemId itemId, ItemStatus status) =>
+            Items.TryGetValue((storeId, itemId), out var item)
+                ? this with { Items = Items.SetItem((storeId, itemId), item with { Status = status }) }
+                : this;
     }
 
     public IReadOnlyList<EventStore.Tag> BuildQuery() =>
@@ -46,11 +60,14 @@ public class CreateTransferOrderDecider(CreateTransferOrder command) : IDecider<
         if (state.OrderExists)
             throw new InvalidOperationException($"Order {command.OrderId.Value} already exists in store {command.To.Value}.");
 
-        var missing = command.Items.Where(itemId => !state.ReservedItems.ContainsKey((command.From, itemId))).ToList();
-        if (missing.Count > 0)
-            throw new InvalidOperationException($"Items {Join(missing)} don't exist in store {command.From.Value}.");
+        if (command.Items.Distinct().Count() != command.Items.Count)
+            throw new InvalidOperationException($"Order {command.OrderId.Value} of store {command.To.Value} lists the same item several times.");
 
-        var reserved = command.Items.Where(itemId => state.ReservedItems[(command.From, itemId)]).ToList();
+        var missing = command.Items.Where(itemId => state.Items.GetValueOrDefault((command.From, itemId)) is null or { Status: ItemStatus.InTransit }).ToList();
+        if (missing.Count > 0)
+            throw new InvalidOperationException($"Items {Join(missing)} are not in store {command.From.Value}.");
+
+        var reserved = command.Items.Where(itemId => state.Items[(command.From, itemId)].Status == ItemStatus.Reserved).ToList();
         if (reserved.Count > 0)
             throw new InvalidOperationException($"Items {Join(reserved)} of store {command.From.Value} are already reserved.");
 
@@ -58,11 +75,13 @@ public class CreateTransferOrderDecider(CreateTransferOrder command) : IDecider<
         return
         [
             new(new TransferOrderCreated(command.To, command.OrderId, command.From, command.Items), [orderTag]),
-            ..command.Items.Select(itemId => new EventStore.EventToSave<IEvent>(
-                new ItemReserved(command.From, itemId, command.To, command.OrderId),
-                [Tags.Item(command.From, itemId), orderTag])),
+            ..command.Items.Select(itemId => ReserveItem(itemId, state.Items[(command.From, itemId)], orderTag)),
         ];
     }
+
+    private EventStore.EventToSave<IEvent> ReserveItem(ItemId itemId, ItemState item, EventStore.Tag orderTag) => new(
+        new ItemReserved(command.From, itemId, command.To, command.OrderId, item.Description, item.Price),
+        [Tags.Item(command.From, itemId), orderTag]);
 
     private static string Join(IEnumerable<ItemId> itemIds) => string.Join(", ", itemIds.Select(itemId => itemId.Value));
 }
