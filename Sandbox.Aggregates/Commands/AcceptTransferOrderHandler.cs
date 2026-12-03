@@ -2,6 +2,7 @@ using Sandbox.Aggregates.Aggregates;
 using Sandbox.Common;
 using Sandbox.Common.Commands;
 using Sandbox.Common.Database;
+using Sandbox.Common.Dsl;
 
 namespace Sandbox.Aggregates.Commands;
 
@@ -9,7 +10,8 @@ namespace Sandbox.Aggregates.Commands;
 /// Accepts a transfer order: each item is sold and sent by the source store, and bought by the ordering store under its
 /// new identity. Both stores' aggregates are saved in one atomic SaveEvents.
 /// </summary>
-public class AcceptTransferOrderHandler(IConnectionFactory connectionFactory, EventBus eventBus) : ICommandHandler<AcceptTransferOrder>
+public class AcceptTransferOrderHandler(IConnectionFactory connectionFactory, EventBus eventBus, IItemIdFactory itemIdFactory)
+    : ICommandHandler<AcceptTransferOrder>
 {
     private readonly Task<EventStore> _eventStore = EventStore.Build(connectionFactory, eventBus);
 
@@ -21,18 +23,20 @@ public class AcceptTransferOrderHandler(IConnectionFactory connectionFactory, Ev
         var orderEvents = await eventStore.LoadEvents<OrderEvent>(orderQuery);
         var order = OrderAggregate.Rehydrate(command.OrderId, orderEvents);
 
+        var (from, itemIds) = order.TransferDetails;
+        var newItemIds = itemIdFactory.Create(command.StoreId, itemIds.Count);
+
         List<EventStore.SaveRequest> saveRequests =
         [
-            new EventStore.SaveRequest<OrderEvent>(orderQuery, orderEvents.Count, order.AcceptTransferOrder(command.StoreId, command.Items)),
+            new EventStore.SaveRequest<OrderEvent>(orderQuery, orderEvents.Count, order.AcceptTransferOrder(command.StoreId, newItemIds)),
         ];
 
-        var (from, _) = order.TransferDetails;
-        foreach (var (itemId, newItemId) in command.Items)
+        foreach (var (itemId, newItemId) in itemIds.Zip(newItemIds))
         {
             var soldQuery = new EventStore.Query(from.Value, ItemAggregate.Name, itemId.Value);
             var soldEvents = await eventStore.LoadEvents<ItemEvent>(soldQuery);
             var soldItem = ItemAggregate.Rehydrate(itemId, soldEvents);
-            saveRequests.Add(new EventStore.SaveRequest<ItemEvent>(soldQuery, soldEvents.Count, soldItem.Sell(from, command.StoreId, command.OrderId)));
+            saveRequests.Add(new EventStore.SaveRequest<ItemEvent>(soldQuery, soldEvents.Count, soldItem.Sell(from, command.StoreId, newItemId, command.OrderId)));
 
             var boughtQuery = new EventStore.Query(command.StoreId.Value, ItemAggregate.Name, newItemId.Value);
             var boughtEvents = await eventStore.LoadEvents<ItemEvent>(boughtQuery);

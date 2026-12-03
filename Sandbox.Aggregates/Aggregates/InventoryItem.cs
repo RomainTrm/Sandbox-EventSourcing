@@ -16,8 +16,11 @@ public sealed record ItemReserved(StoreId StoreId, ItemId ItemId, StoreId Reserv
 /// <summary>The item of <see cref="StoreId"/> is available again because the transfer order <see cref="CancelledOrderId"/> was cancelled.</summary>
 public sealed record ItemReleased(StoreId StoreId, [property: JsonRequired] ItemId ItemId, OrderId CancelledOrderId) : IEvent;
 
-/// <summary>The item of <see cref="StoreId"/> now belongs to store <see cref="SoldTo"/>, through its transfer order <see cref="OrderId"/>.</summary>
-public sealed record ItemSold(StoreId StoreId, ItemId ItemId, StoreId SoldTo, OrderId OrderId) : IEvent;
+/// <summary>
+/// The item of <see cref="StoreId"/> now belongs to store <see cref="SoldTo"/> as <see cref="NewItemId"/>, through its
+/// transfer order <see cref="OrderId"/>.
+/// </summary>
+public sealed record ItemSold(StoreId StoreId, ItemId ItemId, StoreId SoldTo, ItemId NewItemId, OrderId OrderId) : IEvent;
 
 /// <summary>The item left <see cref="StoreId"/> for store <see cref="SentTo"/>.</summary>
 public sealed record ItemSent(StoreId StoreId, ItemId ItemId, StoreId SentTo, OrderId OrderId) : IEvent;
@@ -93,11 +96,11 @@ public class ItemAggregate
         return [new ItemReleased(storeId, _state.Id, orderId)];
     }
 
-    /// <summary>Sells the item to the store that reserved it, and sends it there.</summary>
-    public List<ItemEvent> Sell(StoreId storeId, StoreId soldTo, OrderId orderId)
+    /// <summary>Sells the item to the store that reserved it, where it becomes <paramref name="newItemId"/>, and sends it there.</summary>
+    public List<ItemEvent> Sell(StoreId storeId, StoreId soldTo, ItemId newItemId, OrderId orderId)
     {
         EnsureReservedBy(storeId, soldTo, orderId);
-        return [new ItemSold(storeId, _state.Id, soldTo, orderId), new ItemSent(storeId, _state.Id, soldTo, orderId)];
+        return [new ItemSold(storeId, _state.Id, soldTo, newItemId, orderId), new ItemSent(storeId, _state.Id, soldTo, orderId)];
     }
 
     public List<ItemEvent> Receive(StoreId storeId, OrderId orderId)

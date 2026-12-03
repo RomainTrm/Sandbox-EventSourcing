@@ -1,6 +1,7 @@
 ﻿using System.Reflection;
 using Sandbox.Common.Commands;
 using Sandbox.Common.Database;
+using Sandbox.Common.Dsl;
 using Sandbox.Common.Queries;
 
 namespace Sandbox.Common;
@@ -10,13 +11,14 @@ namespace Sandbox.Common;
 /// <see cref="IQueryHandler{TQuery,TResult}"/> in the assembly of the concrete subclass, and instantiates each
 /// class once (a class implementing several of these interfaces shares one instance).
 /// Event handlers are instantiated first, since the <see cref="EventBus"/> is built from them: their constructors
-/// may only take an <see cref="IConnectionFactory"/>. Other handlers may also take the <see cref="EventBus"/>.
+/// may only take an <see cref="IConnectionFactory"/>. Other handlers may also take the <see cref="EventBus"/> and the
+/// <see cref="IItemIdFactory"/>, which generates GUIDs unless another one is provided.
 /// </summary>
 public abstract class Runner
 {
     private readonly Dictionary<Type, object> _handlers = new();
 
-    protected Runner(IConnectionFactory connectionFactory)
+    protected Runner(IConnectionFactory connectionFactory, IItemIdFactory? itemIdFactory = null)
     {
         var candidates = GetType().Assembly.GetTypes()
             .Where(type => type is { IsClass: true, IsAbstract: false, ContainsGenericParameters: false })
@@ -31,7 +33,11 @@ public abstract class Runner
 
         var eventBus = new EventBus(instances.Cast<IEventHandler>());
 
-        var services = new Dictionary<Type, object>(eventHandlerServices) { [typeof(EventBus)] = eventBus };
+        var services = new Dictionary<Type, object>(eventHandlerServices)
+        {
+            [typeof(EventBus)] = eventBus,
+            [typeof(IItemIdFactory)] = itemIdFactory ?? new GuidItemIdFactory(),
+        };
         instances.AddRange(candidates
             .Where(type => !typeof(IEventHandler).IsAssignableFrom(type))
             .Select(type => Instantiate(type, services)));

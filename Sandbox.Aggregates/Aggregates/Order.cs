@@ -1,6 +1,5 @@
 using System.Text.Json.Serialization;
 using Sandbox.Common;
-using Sandbox.Common.Commands;
 using Sandbox.Common.Dsl;
 
 namespace Sandbox.Aggregates.Aggregates;
@@ -78,18 +77,10 @@ public class OrderAggregate
         return [new TransferOrderCancelled(storeId, _state.Id)];
     }
 
-    public List<OrderEvent> AcceptTransferOrder(StoreId storeId, List<TransferredItem> items)
+    /// <param name="newItemIds">The identities of the ordered items in the ordering store.</param>
+    public List<OrderEvent> AcceptTransferOrder(StoreId storeId, List<ItemId> newItemIds)
     {
         EnsureTransferIs(TransferStatus.Pending, storeId);
-
-        var orderedIds = TransferDetails.ItemIds;
-        if (items.Count != orderedIds.Count || !orderedIds.ToHashSet().SetEquals(items.Select(item => item.Id)))
-            throw new InvalidOperationException($"The accepted items are not the ones of order {_state.Id.Value} of store {storeId.Value}.");
-
-        var newItemIds = items.Select(item => item.NewId).ToList();
-        if (newItemIds.Distinct().Count() != newItemIds.Count)
-            throw new InvalidOperationException($"Several items of order {_state.Id.Value} of store {storeId.Value} have the same new identity.");
-
         return [new TransferOrderAccepted(storeId, _state.Id, newItemIds)];
     }
 

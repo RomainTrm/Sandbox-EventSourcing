@@ -15,9 +15,9 @@ public class Runners : IEnumerable<object[]>
     
     private readonly List<TestCase> _testCases =
     [
-        new("AggregatesRunner", cf => new AggregatesRunner(new StubConnectionFactory(cf))),
+        new("AggregatesRunner", cf => new AggregatesRunner(new StubConnectionFactory(cf), new StubItemIdFactory())),
         // new("DcbLiteRunner", cf => new DcbLiteRunner(new StubConnectionFactory(cf))),
-        new("DcbFullRunner", cf => new DcbFullRunner(new StubConnectionFactory(cf))),
+        new("DcbFullRunner", cf => new DcbFullRunner(new StubConnectionFactory(cf), new StubItemIdFactory())),
     ];
 
     public IEnumerator<object[]> GetEnumerator() => _testCases.Select(testCase => new object[] { testCase }).GetEnumerator();

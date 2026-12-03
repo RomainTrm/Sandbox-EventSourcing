@@ -26,7 +26,7 @@ See `adrs/DCB event store.md` (the `dcb_flags_full` option) and [dcb.events](htt
 
 ## Command processing (`IDecider.cs`, `IDeciderState.cs`)
 
-- A command's decision lives in a decider in `Commands/` (e.g. `CreateBuyingOrderDecider`). It implements `IDecider<TEvent, TState>`. Its only dependency is the command, taken by its primary constructor (`CreateBuyingOrderDecider(CreateBuyingOrder command)`), so none of its methods take the command:
+- A command's decision lives in a decider in `Commands/` (e.g. `CreateBuyingOrderDecider`). It implements `IDecider<TEvent, TState>`. Its only dependency is the command, taken by its primary constructor (`CreateBuyingOrderDecider(CreateBuyingOrder command)`), so none of its methods take the command. A decision that creates item identities also takes the `IItemIdFactory` (e.g. `AcceptTransferOrderDecider`), which its handler gets from `Runner`:
   - `TEvent` is a nested `union Event(...)` of the events the decision **reads**.
   - `BuildQuery()` returns the tags the decision depends on, built with `Tags.Order(store, id)` / `Tags.Item(store, id)`. There is no `GetTenant()`: each tag carries its store. `Process` builds the `Query` from those tags and the union's cases (`JsonTypeInfo.UnionCases`), so the type filter is never written by hand.
   - `Decide(state)` returns `EventToSave<IEvent>`s, the plain event records. They don't have to be cases of the union. It throws to reject the command.
