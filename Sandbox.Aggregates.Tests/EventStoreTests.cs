@@ -142,6 +142,36 @@ public class EventStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task LoadEvents_SeveralStreams_ReturnsEachStreamInSavedOrder()
+    {
+        var first = NewQuery();
+        var second = NewQuery();
+        var unknown = NewQuery();
+        // Shares its tenant with the first stream and its id with the second one, but isn't requested.
+        var notRequested = NewQuery(first.TenantId, aggregateId: second.AggregateId);
+        await _store.SaveEvents([
+            new EventStore.SaveRequest<TestEvent>(first, 0, [new ItemAdded("apple"), new ItemRemoved("apple")]),
+            new EventStore.SaveRequest<TestEvent>(second, 0, [new ItemAdded("pear")]),
+            new EventStore.SaveRequest<TestEvent>(notRequested, 0, [new ItemAdded("plum")]),
+        ]);
+        await _store.SaveEvents([new EventStore.SaveRequest<TestEvent>(first, 2, [new ItemAdded("fig")])]);
+
+        // A stream requested twice is loaded once.
+        var streams = await _store.LoadEvents<TestEvent>([first, second, unknown, first]);
+
+        Assert.Equal(3, streams.Count);
+        Assert.Equal([new ItemAdded("apple"), new ItemRemoved("apple"), new ItemAdded("fig")], streams[first]);
+        Assert.Equal([new ItemAdded("pear")], streams[second]);
+        Assert.Empty(streams[unknown]);
+    }
+
+    [Fact]
+    public async Task LoadEvents_NoStreams_ReturnsEmpty()
+    {
+        Assert.Empty(await _store.LoadEvents<TestEvent>([]));
+    }
+
+    [Fact]
     public async Task SaveEvents_EmptyNewEvents_DoesNothing()
     {
         var query = NewQuery();

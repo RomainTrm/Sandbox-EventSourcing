@@ -31,15 +31,19 @@ public class AcceptTransferOrderHandler(IConnectionFactory connectionFactory, Ev
             new EventStore.SaveRequest<OrderEvent>(orderQuery, orderEvents.Count, order.AcceptTransferOrder(command.StoreId, newItemIds)),
         ];
 
+        EventStore.Query SoldQuery(ItemId itemId) => new(from.Value, ItemAggregate.Name, itemId.Value);
+        EventStore.Query BoughtQuery(ItemId itemId) => new(command.StoreId.Value, ItemAggregate.Name, itemId.Value);
+        var itemStreams = await eventStore.LoadEvents<ItemEvent>([..itemIds.Select(SoldQuery), ..newItemIds.Select(BoughtQuery)]);
+
         foreach (var (itemId, newItemId) in itemIds.Zip(newItemIds))
         {
-            var soldQuery = new EventStore.Query(from.Value, ItemAggregate.Name, itemId.Value);
-            var soldEvents = await eventStore.LoadEvents<ItemEvent>(soldQuery);
+            var soldQuery = SoldQuery(itemId);
+            var soldEvents = itemStreams[soldQuery];
             var soldItem = ItemAggregate.Rehydrate(itemId, soldEvents);
             saveRequests.Add(new EventStore.SaveRequest<ItemEvent>(soldQuery, soldEvents.Count, soldItem.Sell(from, command.StoreId, newItemId, command.OrderId)));
 
-            var boughtQuery = new EventStore.Query(command.StoreId.Value, ItemAggregate.Name, newItemId.Value);
-            var boughtEvents = await eventStore.LoadEvents<ItemEvent>(boughtQuery);
+            var boughtQuery = BoughtQuery(newItemId);
+            var boughtEvents = itemStreams[boughtQuery];
             var boughtItem = ItemAggregate.Rehydrate(newItemId, boughtEvents);
             var (description, price) = soldItem.Details;
             var newBoughtEvents = boughtItem.BuyFromStore(command.OrderId, description, price, new PreviousIdentity(from, itemId));

@@ -2,6 +2,7 @@
 using Sandbox.Common;
 using Sandbox.Common.Commands;
 using Sandbox.Common.Database;
+using Sandbox.Common.Dsl;
 
 namespace Sandbox.Aggregates.Commands;
 
@@ -21,10 +22,13 @@ public class CreateBuyingOrderHandler(IConnectionFactory connectionFactory, Even
 
         List<EventStore.SaveRequest> saveRequests = [new EventStore.SaveRequest<OrderEvent>(orderQuery, orderEvents.Count, newOrderEvents)];
 
+        EventStore.Query ItemQuery(ItemId itemId) => new(tenant, ItemAggregate.Name, itemId.Value);
+        var itemStreams = await eventStore.LoadEvents<ItemEvent>(command.NewItems.Select(newItem => ItemQuery(newItem.Id)));
+
         foreach (var newItem in command.NewItems)
         {
-            var itemQuery = new EventStore.Query(tenant, ItemAggregate.Name, newItem.Id.Value);
-            var itemEvents = await eventStore.LoadEvents<ItemEvent>(itemQuery);
+            var itemQuery = ItemQuery(newItem.Id);
+            var itemEvents = itemStreams[itemQuery];
             var item = ItemAggregate.Rehydrate(newItem.Id, itemEvents);
             var newItemEvents = item.BuyFromCustomer(command.StoreId, command.OrderId, newItem.Description, newItem.Price);
             saveRequests.Add(new EventStore.SaveRequest<ItemEvent>(itemQuery, itemEvents.Count, newItemEvents));

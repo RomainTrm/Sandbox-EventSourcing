@@ -2,6 +2,7 @@ using Sandbox.Aggregates.Aggregates;
 using Sandbox.Common;
 using Sandbox.Common.Commands;
 using Sandbox.Common.Database;
+using Sandbox.Common.Dsl;
 
 namespace Sandbox.Aggregates.Commands;
 
@@ -29,10 +30,13 @@ public class CreateTransferOrderHandler(IConnectionFactory connectionFactory, Ev
             new EventStore.SaveRequest<OrderEvent>(orderQuery, orderEvents.Count, order.CreateTransferOrder(command.To, command.From, command.Items)),
         ];
 
+        EventStore.Query ItemQuery(ItemId itemId) => new(command.From.Value, ItemAggregate.Name, itemId.Value);
+        var itemStreams = await eventStore.LoadEvents<ItemEvent>(command.Items.Select(ItemQuery));
+
         foreach (var itemId in command.Items)
         {
-            var itemQuery = new EventStore.Query(command.From.Value, ItemAggregate.Name, itemId.Value);
-            var itemEvents = await eventStore.LoadEvents<ItemEvent>(itemQuery);
+            var itemQuery = ItemQuery(itemId);
+            var itemEvents = itemStreams[itemQuery];
             var item = ItemAggregate.Rehydrate(itemId, itemEvents);
             saveRequests.Add(new EventStore.SaveRequest<ItemEvent>(itemQuery, itemEvents.Count, item.Reserve(command.From, command.To, command.OrderId)));
         }

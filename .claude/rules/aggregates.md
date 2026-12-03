@@ -10,7 +10,7 @@ paths:
 
 - **Each aggregate owns its own event stream.** Aggregates never share events, and an aggregate never reads another aggregate's stream.
 - To handle a command: load **all** events of the aggregate (`EventStore.LoadEvents`), rebuild its state from them, decide which new events to emit, then append them with `EventStore.SaveEvents`.
-- A command that involves several aggregates is orchestrated by its **command handler**. The handler loads each aggregate, calls each one, and saves every `SaveRequest` in a single `SaveEvents` call, which keeps the save atomic across those aggregates. The handler doesn't open or commit a transaction, because `SaveEvents` does.
+- A command that involves several aggregates is orchestrated by its **command handler**. The handler loads each aggregate (with a single `LoadEvents(queries)` call for all the streams of the same event type), calls each one, and saves every `SaveRequest` in a single `SaveEvents` call, which keeps the save atomic across those aggregates. The handler doesn't open or commit a transaction, because `SaveEvents` does.
 - Read models are updated in memory from the events that were saved.
 
 ## Event store (`EventStore.cs`)

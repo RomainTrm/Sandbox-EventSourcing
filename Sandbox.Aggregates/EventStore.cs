@@ -60,6 +60,34 @@ public class EventStore(INotTransactionConnection connection, EventBus eventBus)
             .ToList();
     }
 
+    private sealed record Row(string TenantId, string AggregateName, string AggregateId, string Data);
+
+    /// <summary>Loads several streams in one database query. Every requested stream is a key, with an empty list when it has no events.</summary>
+    public async Task<Dictionary<Query, List<TEvents>>> LoadEvents<TEvents>(IEnumerable<Query> queries)
+    {
+        var streams = queries.Distinct().ToList();
+        var rows = await connection
+            .QueryAll<Row>("""
+                    SELECT database AS TenantId, aggregate_name AS AggregateName, aggregate_id AS AggregateId, data::text AS Data
+                    FROM aggregates_events
+                    WHERE (database, aggregate_name, aggregate_id) IN (SELECT * FROM unnest(@databases, @aggregateNames, @aggregateIds))
+                    ORDER BY sequence_number
+                """,
+                new Dictionary<string, object>
+                {
+                    // Npgsql takes arrays natively, so Dapper sends each one as a single text[] parameter.
+                    { "databases", streams.Select(query => query.TenantId).ToArray() },
+                    { "aggregateNames", streams.Select(query => query.AggregateName).ToArray() },
+                    { "aggregateIds", streams.Select(query => query.AggregateId).ToArray() },
+                });
+
+        var eventsByStream = rows.ToLookup(
+            row => new Query(row.TenantId, row.AggregateName, row.AggregateId),
+            row => JsonSerializer.Deserialize<TEvents>(row.Data, JsonSerializerOptions)!);
+
+        return streams.ToDictionary(query => query, query => eventsByStream[query].ToList());
+    }
+
     public async Task SaveEvents(IEnumerable<SaveRequest> eventsToSave)
     {
         await using var transaction = await connection.BeginTransaction();
