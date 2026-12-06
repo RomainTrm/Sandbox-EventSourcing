@@ -35,11 +35,7 @@ Add new migrations scripts in ``Sandbox.Updater\Migrations`` then declare them i
 Update database schema by executing ``Sandbox.Updater``.  
 Explore database on [adminer](http://127.0.0.1:8381/?pgsql=postgres&username=postgres) with ``postgres`` as a password.  
 
-## Next steps
+## Temporary notes
 
-Ordre de transfert : 
-
-- créé et réserver les objets
-- accepte et transfert les objets
-- réceptionne les objets
-- refuse l'ordre et libère les objets réservés
+- ``Order`` is too generic, there should be distinct types of orders.
+- On DCB, is there a way to factorize and compose states? This way when a new ``event`` is introduced, it may update all impacted deciders at once.
