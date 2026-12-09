@@ -14,7 +14,7 @@ public class CreateTransferOrderDecider(CreateTransferOrder command) : IDecider<
 {
     /// <summary>The events this decision reads: what creates the transfer order, and what makes an item be in a store or be reserved.</summary>
     [JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]
-    public union Event(TransferOrderCreated, ItemPurchased, ItemBought, ItemReserved, ItemReleased, ItemSold, ItemReceived) : IEvent;
+    public union Event(TransferOrderCreated, ItemBought, ItemReserved, ItemReleased, ItemSold, ItemReceived) : IEvent;
 
     public enum ItemStatus { InTransit, Available, Reserved }
 
@@ -32,10 +32,6 @@ public class CreateTransferOrderDecider(CreateTransferOrder command) : IDecider<
         public State ApplyEvent(Event evt) => evt switch
         {
             TransferOrderCreated => this with { OrderExists = true },
-            ItemPurchased purchased => this with
-            {
-                Items = Items.SetItem((purchased.StoreId, purchased.ItemId), new ItemState(purchased.Description, purchased.Price, ItemStatus.Available)),
-            },
             ItemBought bought => this with
             {
                 Items = Items.SetItem((bought.StoreId, bought.ItemId), new ItemState(bought.Description, bought.Price, ItemStatus.InTransit)),
@@ -46,7 +42,7 @@ public class CreateTransferOrderDecider(CreateTransferOrder command) : IDecider<
             ItemReceived received => WithStatus(received.StoreId, received.ItemId, ItemStatus.Available),
         };
 
-        // An order tag can bring an item's event without the event that created the item. Such an item isn't one of the command's, so it is ignored.
+        // An order tag can bring an item's event without its ItemBought. Such an item isn't one of the command's, so it is ignored.
         private State WithStatus(StoreId storeId, ItemId itemId, ItemStatus status) =>
             Items.TryGetValue((storeId, itemId), out var item)
                 ? this with { Items = Items.SetItem((storeId, itemId), item with { Status = status }) }

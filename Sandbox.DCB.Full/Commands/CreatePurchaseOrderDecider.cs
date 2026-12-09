@@ -9,7 +9,7 @@ public class CreatePurchaseOrderDecider(CreatePurchaseOrder command) : IDecider<
 {
     /// <summary>The events this decision reads: what creates the purchase order, and anything that brings an item into the store.</summary>
     [JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]
-    public union Event(PurchaseOrderCreated, ItemPurchased, ItemBought) : IEvent;
+    public union Event(PurchaseOrderCreated, ItemBought) : IEvent;
 
     public sealed record State(bool OrderExists, IReadOnlySet<ItemId> ExistingItems) : IDeciderState<State, Event>
     {
@@ -19,11 +19,8 @@ public class CreatePurchaseOrderDecider(CreatePurchaseOrder command) : IDecider<
         public State ApplyEvent(Event evt) => evt switch
         {
             PurchaseOrderCreated => this with { OrderExists = true },
-            ItemPurchased purchased => WithItem(purchased.ItemId),
-            ItemBought bought => WithItem(bought.ItemId),
+            ItemBought bought => this with { ExistingItems = new HashSet<ItemId>(ExistingItems) { bought.ItemId } },
         };
-
-        private State WithItem(ItemId itemId) => this with { ExistingItems = new HashSet<ItemId>(ExistingItems) { itemId } };
     }
 
     public IReadOnlyList<EventStore.Tag> BuildQuery() =>
@@ -42,9 +39,14 @@ public class CreatePurchaseOrderDecider(CreatePurchaseOrder command) : IDecider<
         return
         [
             new(new PurchaseOrderCreated(command.StoreId, command.OrderId, command.NewItems.Select(newItem => newItem.Id).ToList()), [orderTag]),
-            ..command.NewItems.Select(newItem => new EventStore.EventToSave<IEvent>(
-                new ItemPurchased(command.StoreId, newItem.Id, command.OrderId, newItem.Description, newItem.Price),
-                [Tags.Item(command.StoreId, newItem.Id), orderTag])),
+            ..command.NewItems.SelectMany(newItem => BuyItem(newItem, orderTag)),
         ];
     }
+
+    /// <summary>An item bought from a customer is received immediately.</summary>
+    private IEnumerable<EventStore.EventToSave<IEvent>> BuyItem(NewItem newItem, EventStore.Tag orderTag) =>
+    [
+        new(new ItemBought(command.StoreId, newItem.Id, command.OrderId, newItem.Description, newItem.Price, null), [Tags.Item(command.StoreId, newItem.Id), orderTag]),
+        new(new ItemReceived(command.StoreId, newItem.Id, command.OrderId), [Tags.Item(command.StoreId, newItem.Id), orderTag]),
+    ];
 }

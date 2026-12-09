@@ -8,7 +8,6 @@ namespace Sandbox.DCB.Full.Readmodels;
 /// on the ordering store's order, so it updates the store the event names, not the tenant it was dispatched for.
 /// </summary>
 public class AvailableItems :
-    IEventHandler<ItemPurchased>,
     IEventHandler<ItemBought>,
     IEventHandler<ItemReserved>,
     IEventHandler<ItemReleased>,
@@ -20,12 +19,6 @@ public class AvailableItems :
 
     /// <summary>Bought items that their store hasn't received yet: they are not in any store.</summary>
     private readonly Dictionary<(StoreId Store, ItemId Item), Item> _itemsInTransit = new();
-
-    public Task Handle(string tenant, string aggregateId, ItemPurchased @event)
-    {
-        ItemsOf(@event.StoreId).TryAdd(@event.ItemId, new Item(@event.ItemId, @event.Description, @event.Price, null));
-        return Task.CompletedTask;
-    }
 
     public Task Handle(string tenant, string aggregateId, ItemBought @event)
     {

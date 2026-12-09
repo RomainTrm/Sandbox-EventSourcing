@@ -4,12 +4,9 @@ using Sandbox.Common.Dsl;
 
 namespace Sandbox.Aggregates.Aggregates;
 
-/// <summary>Store <see cref="StoreId"/> bought the item from a customer through <see cref="PurchaseOrderId"/>: it is in the store at once.</summary>
-public sealed record ItemPurchased(StoreId StoreId, ItemId ItemId, PurchaseOrderId PurchaseOrderId, string Description, decimal Price) : IEvent;
-
-/// <summary>The item now belongs to the store through a transfer order, but it is in transit until its <see cref="ItemReceived"/>.</summary>
-/// <param name="PreviousIdentity">The item's identity in the store it was transferred from.</param>
-public sealed record ItemBought(ItemId ItemId, TransferOrderId OrderId, string Description, decimal Price, PreviousIdentity PreviousIdentity) : IEvent;
+/// <summary>The item now belongs to the store through <see cref="OrderId"/>, but it is in transit until its <see cref="ItemReceived"/>.</summary>
+/// <param name="PreviousIdentity">The item's identity in the store it was transferred from, or null when it was bought from a customer.</param>
+public sealed record ItemBought(ItemId ItemId, OrderId OrderId, string Description, decimal Price, PreviousIdentity? PreviousIdentity) : IEvent;
 
 public sealed record PreviousIdentity(StoreId StoreId, ItemId ItemId);
 
@@ -28,11 +25,11 @@ public sealed record ItemSold(StoreId StoreId, ItemId ItemId, StoreId SoldTo, It
 /// <summary>The item left <see cref="StoreId"/> for store <see cref="SentTo"/>.</summary>
 public sealed record ItemSent(StoreId StoreId, ItemId ItemId, StoreId SentTo, TransferOrderId OrderId) : IEvent;
 
-/// <summary>The item bought through the transfer order <see cref="ReceivedOrderId"/> arrived in <see cref="StoreId"/>.</summary>
-public sealed record ItemReceived(StoreId StoreId, ItemId ItemId, TransferOrderId ReceivedOrderId) : IEvent;
+/// <summary>The item bought through <see cref="ReceivedOrderId"/> arrived in <see cref="StoreId"/>.</summary>
+public sealed record ItemReceived(StoreId StoreId, ItemId ItemId, OrderId ReceivedOrderId) : IEvent;
 
 [JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]
-public union ItemEvent(ItemPurchased, ItemBought, ItemReserved, ItemReleased, ItemSold, ItemSent, ItemReceived) : IEvent;
+public union ItemEvent(ItemBought, ItemReserved, ItemReleased, ItemSold, ItemSent, ItemReceived) : IEvent;
 
 public class ItemAggregate
 {
@@ -48,11 +45,6 @@ public class ItemAggregate
 
         public State Apply(ItemEvent evt) => evt switch
         {
-            ItemPurchased purchased => this with
-            {
-                Status = Status.InStore,
-                Details = (purchased.Description, purchased.Price),
-            },
             ItemBought bought => this with
             {
                 Status = Status.InTransit,
@@ -77,11 +69,11 @@ public class ItemAggregate
     public (string Description, decimal Price) Details =>
         _state.Details ?? throw new InvalidOperationException($"Item {_state.Id.Value} doesn't exist.");
 
-    /// <summary>Buys the item from a customer: it is in the store at once.</summary>
+    /// <summary>Buys the item from a customer: the store receives it immediately.</summary>
     public List<ItemEvent> BuyFromCustomer(StoreId storeId, PurchaseOrderId orderId, string description, decimal price)
     {
         EnsureNew();
-        return [new ItemPurchased(storeId, _state.Id, orderId, description, price)];
+        return [new ItemBought(_state.Id, orderId, description, price, null), new ItemReceived(storeId, _state.Id, orderId)];
     }
 
     /// <summary>Buys the item from another store: it is in transit until <see cref="Receive"/>.</summary>

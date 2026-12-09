@@ -24,12 +24,9 @@ public sealed record TransferOrderAccepted(StoreId StoreId, TransferOrderId Acce
 /// <summary>Store <see cref="StoreId"/> received the items of its transfer order <see cref="CompletedOrderId"/>.</summary>
 public sealed record TransferOrderCompleted(StoreId StoreId, TransferOrderId CompletedOrderId) : IEvent;
 
-/// <summary>Store <see cref="StoreId"/> bought the item from a customer through <see cref="PurchaseOrderId"/>: it is in the store at once.</summary>
-public sealed record ItemPurchased(StoreId StoreId, ItemId ItemId, PurchaseOrderId PurchaseOrderId, string Description, decimal Price) : IEvent;
-
-/// <summary>The item now belongs to the store through a transfer order, but it is in transit until its <see cref="ItemReceived"/>.</summary>
-/// <param name="PreviousIdentity">The item's identity in the store it was transferred from.</param>
-public sealed record ItemBought(StoreId StoreId, ItemId ItemId, TransferOrderId OrderId, string Description, decimal Price, PreviousIdentity PreviousIdentity) : IEvent;
+/// <summary>The item now belongs to the store through <see cref="OrderId"/>, but it is in transit until its <see cref="ItemReceived"/>.</summary>
+/// <param name="PreviousIdentity">The item's identity in the store it was transferred from, or null when it was bought from a customer.</param>
+public sealed record ItemBought(StoreId StoreId, ItemId ItemId, OrderId OrderId, string Description, decimal Price, PreviousIdentity? PreviousIdentity) : IEvent;
 
 public sealed record PreviousIdentity(StoreId StoreId, ItemId ItemId);
 
@@ -48,8 +45,8 @@ public sealed record ItemSold(StoreId StoreId, ItemId ItemId, StoreId SoldTo, Tr
 /// <summary>The item left <see cref="StoreId"/> for store <see cref="SentTo"/>.</summary>
 public sealed record ItemSent(StoreId StoreId, ItemId ItemId, StoreId SentTo, TransferOrderId OrderId) : IEvent;
 
-/// <summary>The item bought through the transfer order <see cref="ReceivedOrderId"/> arrived in <see cref="StoreId"/>.</summary>
-public sealed record ItemReceived(StoreId StoreId, ItemId ItemId, TransferOrderId ReceivedOrderId) : IEvent;
+/// <summary>The item bought through <see cref="ReceivedOrderId"/> arrived in <see cref="StoreId"/>.</summary>
+public sealed record ItemReceived(StoreId StoreId, ItemId ItemId, OrderId ReceivedOrderId) : IEvent;
 
 public static class Tags
 {
