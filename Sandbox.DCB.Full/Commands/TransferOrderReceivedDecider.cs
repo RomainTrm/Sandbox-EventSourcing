@@ -27,16 +27,16 @@ public class TransferOrderReceivedDecider(TransferOrderReceived command) : IDeci
         };
     }
 
-    public IReadOnlyList<EventStore.Tag> BuildQuery() => [Tags.Order(command.StoreId, command.OrderId)];
+    public IReadOnlyList<EventStore.Tag> BuildQuery() => [Tags.TransferOrder(command.StoreId, command.OrderId)];
 
     public IEnumerable<EventStore.EventToSave<IEvent>> Decide(State state)
     {
         if (state.NewItemIds is null)
-            throw new InvalidOperationException($"Order {command.OrderId.Value} is not an accepted transfer order of store {command.StoreId.Value}.");
+            throw new InvalidOperationException($"Transfer order {command.OrderId.Value} is not an accepted order of store {command.StoreId.Value}.");
         if (state.Completed)
-            throw new InvalidOperationException($"Order {command.OrderId.Value} of store {command.StoreId.Value} is already received.");
+            throw new InvalidOperationException($"Transfer order {command.OrderId.Value} of store {command.StoreId.Value} is already received.");
 
-        var orderTag = Tags.Order(command.StoreId, command.OrderId);
+        var orderTag = Tags.TransferOrder(command.StoreId, command.OrderId);
         return
         [
             new(new TransferOrderCompleted(command.StoreId, command.OrderId), [orderTag]),

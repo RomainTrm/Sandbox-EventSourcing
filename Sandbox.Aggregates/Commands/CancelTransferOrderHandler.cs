@@ -18,16 +18,16 @@ public class CancelTransferOrderHandler(IConnectionFactory connectionFactory, Ev
     {
         var eventStore = await _eventStore;
 
-        var orderQuery = new EventStore.Query(command.StoreId.Value, OrderAggregate.Name, command.OrderId.Value);
-        var orderEvents = await eventStore.LoadEvents<OrderEvent>(orderQuery);
-        var order = OrderAggregate.Rehydrate(command.OrderId, orderEvents);
+        var orderQuery = new EventStore.Query(command.StoreId.Value, TransferOrderAggregate.Name, command.OrderId.Value);
+        var orderEvents = await eventStore.LoadEvents<TransferOrderEvent>(orderQuery);
+        var order = TransferOrderAggregate.Rehydrate(command.OrderId, orderEvents);
 
         List<EventStore.SaveRequest> saveRequests =
         [
-            new EventStore.SaveRequest<OrderEvent>(orderQuery, orderEvents.Count, order.CancelTransferOrder(command.StoreId)),
+            new EventStore.SaveRequest<TransferOrderEvent>(orderQuery, orderEvents.Count, order.Cancel(command.StoreId)),
         ];
 
-        var (from, itemIds) = order.TransferDetails;
+        var (from, itemIds) = order.Details;
         EventStore.Query ItemQuery(ItemId itemId) => new(from.Value, ItemAggregate.Name, itemId.Value);
         var itemStreams = await eventStore.LoadEvents<ItemEvent>(itemIds.Select(ItemQuery));
 

@@ -6,4 +6,4 @@ namespace Sandbox.Common.Commands;
 /// The transfer order of store <paramref name="StoreId"/> is accepted: its items leave the source store and are in
 /// transit, under new identities, until <see cref="TransferOrderReceived"/>.
 /// </summary>
-public record AcceptTransferOrder(StoreId StoreId, OrderId OrderId) : ICommand;
+public record AcceptTransferOrder(StoreId StoreId, TransferOrderId OrderId) : ICommand;

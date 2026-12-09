@@ -6,21 +6,21 @@ using Sandbox.Common.Dsl;
 
 namespace Sandbox.Aggregates.Commands;
 
-public class CreateBuyingOrderHandler(IConnectionFactory connectionFactory, EventBus eventBus) : ICommandHandler<CreateBuyingOrder>
+public class CreatePurchaseOrderHandler(IConnectionFactory connectionFactory, EventBus eventBus) : ICommandHandler<CreatePurchaseOrder>
 {
     private readonly Task<EventStore> _eventStore = EventStore.Build(connectionFactory, eventBus);
 
-    public async Task Handle(CreateBuyingOrder command)
+    public async Task Handle(CreatePurchaseOrder command)
     {
         var eventStore = await _eventStore;
         var tenant = command.StoreId.Value;
 
-        var orderQuery = new EventStore.Query(tenant, OrderAggregate.Name, command.OrderId.Value);
-        var orderEvents = await eventStore.LoadEvents<OrderEvent>(orderQuery);
-        var order = OrderAggregate.Rehydrate(command.OrderId, orderEvents);
-        var newOrderEvents = order.CreateBuyingOrder(command.NewItems.Select(newItem => newItem.Id).ToList());
+        var orderQuery = new EventStore.Query(tenant, PurchaseOrderAggregate.Name, command.OrderId.Value);
+        var orderEvents = await eventStore.LoadEvents<PurchaseOrderEvent>(orderQuery);
+        var order = PurchaseOrderAggregate.Rehydrate(command.OrderId, orderEvents);
+        var newOrderEvents = order.Create(command.StoreId, command.NewItems.Select(newItem => newItem.Id).ToList());
 
-        List<EventStore.SaveRequest> saveRequests = [new EventStore.SaveRequest<OrderEvent>(orderQuery, orderEvents.Count, newOrderEvents)];
+        List<EventStore.SaveRequest> saveRequests = [new EventStore.SaveRequest<PurchaseOrderEvent>(orderQuery, orderEvents.Count, newOrderEvents)];
 
         EventStore.Query ItemQuery(ItemId itemId) => new(tenant, ItemAggregate.Name, itemId.Value);
         var itemStreams = await eventStore.LoadEvents<ItemEvent>(command.NewItems.Select(newItem => ItemQuery(newItem.Id)));

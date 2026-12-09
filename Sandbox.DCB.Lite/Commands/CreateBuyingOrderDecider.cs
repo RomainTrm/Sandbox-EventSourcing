@@ -4,16 +4,16 @@ using Sandbox.Common.Dsl;
 
 namespace Sandbox.DCB.Lite.Commands;
 
-public class CreateBuyingOrderDecider(CreateBuyingOrder command) : IDecider<CreateBuyingOrderDecider.State>
+public class CreateBuyingOrderDecider(CreatePurchaseOrder command) : IDecider<CreateBuyingOrderDecider.State>
 {
     public sealed record State(bool OrderExists, IReadOnlySet<ItemId> ExistingItems);
 
     public IReadOnlyList<Stream> BuildQuery() =>
-        [Streams.Order(command.StoreId, command.OrderId), ..command.NewItems.Select(newItem => Streams.Item(command.StoreId, newItem.Id))];
+        [Streams.PurchaseOrder(command.StoreId, command.OrderId), ..command.NewItems.Select(newItem => Streams.Item(command.StoreId, newItem.Id))];
 
     public State Rehydrate(LoadedStreams streams)
     {
-        var orderExists = streams.Get(Streams.Order(command.StoreId, command.OrderId)).Any(evt => evt switch
+        var orderExists = streams.Get(Streams.PurchaseOrder(command.StoreId, command.OrderId)).Any(evt => evt switch
         {
             BuyingOrderCreated or TransferOrderCreated or TransferOrderCancelled => true,
             ItemBought or ItemReserved or ItemReleased => false,
@@ -40,7 +40,7 @@ public class CreateBuyingOrderDecider(CreateBuyingOrder command) : IDecider<Crea
             throw new InvalidOperationException(
                 $"Items {string.Join(", ", existingItems.Select(item => item.Id.Value))} already exist in store {command.StoreId.Value}.");
 
-        var orderTag = Streams.Order(command.StoreId, command.OrderId).Tag;
+        var orderTag = Streams.PurchaseOrder(command.StoreId, command.OrderId).Tag;
         return
         [
             new(new BuyingOrderCreated(command.OrderId, command.NewItems.Select(newItem => newItem.Id).ToList()), [orderTag]),

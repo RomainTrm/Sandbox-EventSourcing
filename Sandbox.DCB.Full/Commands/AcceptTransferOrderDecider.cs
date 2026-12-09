@@ -20,7 +20,7 @@ public class AcceptTransferOrderDecider(AcceptTransferOrder command, IItemIdFact
     [JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]
     public union Event(TransferOrderCreated, TransferOrderCancelled, TransferOrderAccepted, ItemReserved) : IEvent;
 
-    /// <param name="Exists">Whether the order is a transfer order.</param>
+    /// <param name="Exists">Whether the transfer order was created.</param>
     /// <param name="Items">The items reserved by the order.</param>
     public sealed record State(bool Exists, bool Cancelled, bool Accepted, ImmutableList<ItemReserved> Items) : IDeciderState<State, Event>
     {
@@ -35,20 +35,20 @@ public class AcceptTransferOrderDecider(AcceptTransferOrder command, IItemIdFact
         };
     }
 
-    public IReadOnlyList<EventStore.Tag> BuildQuery() => [Tags.Order(command.StoreId, command.OrderId)];
+    public IReadOnlyList<EventStore.Tag> BuildQuery() => [Tags.TransferOrder(command.StoreId, command.OrderId)];
 
     public IEnumerable<EventStore.EventToSave<IEvent>> Decide(State state)
     {
-        var order = $"Order {command.OrderId.Value} of store {command.StoreId.Value}";
+        var order = $"Transfer order {command.OrderId.Value} of store {command.StoreId.Value}";
         if (!state.Exists)
-            throw new InvalidOperationException($"Order {command.OrderId.Value} is not a transfer order of store {command.StoreId.Value}.");
+            throw new InvalidOperationException($"Transfer order {command.OrderId.Value} doesn't exist in store {command.StoreId.Value}.");
         if (state.Cancelled)
             throw new InvalidOperationException($"{order} is cancelled.");
         if (state.Accepted)
             throw new InvalidOperationException($"{order} is already accepted.");
 
         var newItemIds = itemIdFactory.Create(command.StoreId, state.Items.Count);
-        var orderTag = Tags.Order(command.StoreId, command.OrderId);
+        var orderTag = Tags.TransferOrder(command.StoreId, command.OrderId);
         return
         [
             new(new TransferOrderAccepted(command.StoreId, command.OrderId, newItemIds), [orderTag]),

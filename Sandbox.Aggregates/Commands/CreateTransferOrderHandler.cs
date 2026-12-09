@@ -21,13 +21,13 @@ public class CreateTransferOrderHandler(IConnectionFactory connectionFactory, Ev
 
         var eventStore = await _eventStore;
 
-        var orderQuery = new EventStore.Query(command.To.Value, OrderAggregate.Name, command.OrderId.Value);
-        var orderEvents = await eventStore.LoadEvents<OrderEvent>(orderQuery);
-        var order = OrderAggregate.Rehydrate(command.OrderId, orderEvents);
+        var orderQuery = new EventStore.Query(command.To.Value, TransferOrderAggregate.Name, command.OrderId.Value);
+        var orderEvents = await eventStore.LoadEvents<TransferOrderEvent>(orderQuery);
+        var order = TransferOrderAggregate.Rehydrate(command.OrderId, orderEvents);
 
         List<EventStore.SaveRequest> saveRequests =
         [
-            new EventStore.SaveRequest<OrderEvent>(orderQuery, orderEvents.Count, order.CreateTransferOrder(command.To, command.From, command.Items)),
+            new EventStore.SaveRequest<TransferOrderEvent>(orderQuery, orderEvents.Count, order.Create(command.To, command.From, command.Items)),
         ];
 
         EventStore.Query ItemQuery(ItemId itemId) => new(command.From.Value, ItemAggregate.Name, itemId.Value);

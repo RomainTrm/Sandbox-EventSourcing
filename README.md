@@ -37,5 +37,4 @@ Explore database on [adminer](http://127.0.0.1:8381/?pgsql=postgres&username=pos
 
 ## Temporary notes
 
-- ``Order`` is too generic, there should be distinct types of orders.
 - On DCB, is there a way to factorize and compose states? This way when a new ``event`` is introduced, it may update all impacted deciders at once.

@@ -17,7 +17,7 @@ public class CancelTransferOrderDecider(CancelTransferOrder command) : IDecider<
     /// <param name="ItemsNotReserved">The order's items that the order doesn't hold any more.</param>
     public sealed record State(Transfer? Transfer, bool Cancelled, IReadOnlyList<ItemId> ItemsNotReserved);
 
-    private Stream<OrderEvent> OrderStream => Streams.Order(command.StoreId, command.OrderId);
+    private Stream<OrderEvent> OrderStream => Streams.TransferOrder(command.StoreId, command.OrderId);
 
     public IReadOnlyList<Stream> BuildQuery() => [OrderStream];
 
@@ -49,7 +49,7 @@ public class CancelTransferOrderDecider(CancelTransferOrder command) : IDecider<
         var heldByOrder = (command.StoreId, command.OrderId);
         var itemsNotReserved = transfer.ItemIds
             .Where(itemId => streams.Get(Streams.Item(transfer.From, itemId)).Aggregate(
-                ((StoreId, OrderId)?)null,
+                ((StoreId, TransferOrderId)?)null,
                 (reservedBy, evt) => evt switch
                 {
                     ItemReserved reserved => (reserved.ReservedFor, reserved.OrderId),

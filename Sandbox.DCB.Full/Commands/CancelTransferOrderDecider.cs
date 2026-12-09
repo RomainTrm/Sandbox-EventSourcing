@@ -29,18 +29,18 @@ public class CancelTransferOrderDecider(CancelTransferOrder command) : IDecider<
         };
     }
 
-    public IReadOnlyList<EventStore.Tag> BuildQuery() => [Tags.Order(command.StoreId, command.OrderId)];
+    public IReadOnlyList<EventStore.Tag> BuildQuery() => [Tags.TransferOrder(command.StoreId, command.OrderId)];
 
     public IEnumerable<EventStore.EventToSave<IEvent>> Decide(State state)
     {
         if (state.Transfer is not var (from, itemIds))
-            throw new InvalidOperationException($"Order {command.OrderId.Value} is not a transfer order of store {command.StoreId.Value}.");
+            throw new InvalidOperationException($"Transfer order {command.OrderId.Value} doesn't exist in store {command.StoreId.Value}.");
         if (state.Cancelled)
-            throw new InvalidOperationException($"Order {command.OrderId.Value} of store {command.StoreId.Value} is already cancelled.");
+            throw new InvalidOperationException($"Transfer order {command.OrderId.Value} of store {command.StoreId.Value} is already cancelled.");
         if (state.Accepted)
-            throw new InvalidOperationException($"Order {command.OrderId.Value} of store {command.StoreId.Value} is already accepted.");
+            throw new InvalidOperationException($"Transfer order {command.OrderId.Value} of store {command.StoreId.Value} is already accepted.");
 
-        var orderTag = Tags.Order(command.StoreId, command.OrderId);
+        var orderTag = Tags.TransferOrder(command.StoreId, command.OrderId);
         return
         [
             new(new TransferOrderCancelled(command.StoreId, command.OrderId), [orderTag]),

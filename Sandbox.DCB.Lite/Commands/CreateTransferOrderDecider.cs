@@ -15,11 +15,11 @@ public class CreateTransferOrderDecider(CreateTransferOrder command) : IDecider<
     public sealed record State(bool OrderExists, IReadOnlyList<SourceItem> SourceItems);
 
     public IReadOnlyList<Stream> BuildQuery() =>
-        [Streams.Order(command.To, command.OrderId), ..command.Items.Select(itemId => Streams.Item(command.From, itemId))];
+        [Streams.TransferOrder(command.To, command.OrderId), ..command.Items.Select(itemId => Streams.Item(command.From, itemId))];
 
     public State Rehydrate(LoadedStreams streams)
     {
-        var orderExists = streams.Get(Streams.Order(command.To, command.OrderId)).Any(evt => evt switch
+        var orderExists = streams.Get(Streams.TransferOrder(command.To, command.OrderId)).Any(evt => evt switch
         {
             BuyingOrderCreated or TransferOrderCreated or TransferOrderCancelled => true,
             ItemBought or ItemReserved or ItemReleased => false,
@@ -54,7 +54,7 @@ public class CreateTransferOrderDecider(CreateTransferOrder command) : IDecider<
         if (reserved.Count > 0)
             throw new InvalidOperationException($"Items {Join(reserved)} of store {command.From.Value} are already reserved.");
 
-        var orderTag = Streams.Order(command.To, command.OrderId).Tag;
+        var orderTag = Streams.TransferOrder(command.To, command.OrderId).Tag;
         return
         [
             new(new TransferOrderCreated(command.To, command.OrderId, command.From, command.Items), [orderTag]),

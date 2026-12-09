@@ -4,12 +4,12 @@ using Sandbox.Common.Database;
 
 namespace Sandbox.DCB.Full.Commands;
 
-public class CreateBuyingOrderHandler(IConnectionFactory connectionFactory, EventBus eventBus) : ICommandHandler<CreateBuyingOrder>
+public class CreatePurchaseOrderHandler(IConnectionFactory connectionFactory, EventBus eventBus) : ICommandHandler<CreatePurchaseOrder>
 {
-    public async Task Handle(CreateBuyingOrder command)
+    public async Task Handle(CreatePurchaseOrder command)
     {
         var eventStore = await EventStore.Build(connectionFactory, eventBus);
-        var decider = new CreateBuyingOrderDecider(command);
+        var decider = new CreatePurchaseOrderDecider(command);
         await decider.Process(eventStore);
     }
 }
