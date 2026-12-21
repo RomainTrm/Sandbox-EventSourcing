@@ -23,8 +23,11 @@ public class CreatePurchaseOrderDecider(CreatePurchaseOrder command) : IDecider<
         };
     }
 
-    public IReadOnlyList<EventStore.Tag> BuildQuery() =>
-        [Tags.PurchaseOrder(command.StoreId, command.OrderId), ..command.NewItems.Select(newItem => Tags.Item(command.StoreId, newItem.Id))];
+    public IReadOnlyList<EventStore.QueryItem> BuildQuery() =>
+    [
+        new([Tags.PurchaseOrder(command.StoreId, command.OrderId)], [typeof(PurchaseOrderCreated)]),
+        ..command.NewItems.Select(newItem => new EventStore.QueryItem([Tags.Item(command.StoreId, newItem.Id)], [typeof(ItemBought)])),
+    ];
 
     public IEnumerable<EventStore.EventToSave<IEvent>> Decide(State state)
     {

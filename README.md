@@ -38,4 +38,4 @@ Explore database on [adminer](http://127.0.0.1:8381/?pgsql=postgres&username=pos
 ## Temporary notes
 
 - On DCB, is there a way to factorize and compose states? This way when a new ``event`` is introduced, it may update all impacted deciders at once.
-- On DCB, should query always be an AND on tags? Find a use case to highlight this requirement.
+- On DCB, a query item is an AND on tags. Find a use case to highlight this requirement: no command needs an item with several tags yet.

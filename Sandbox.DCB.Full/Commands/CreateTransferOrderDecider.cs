@@ -21,9 +21,8 @@ public class CreateTransferOrderDecider(CreateTransferOrder command) : IDecider<
     public sealed record ItemState(string Description, decimal Price, ItemStatus Status);
 
     /// <summary>
-    /// The order only has to be new: any order event loaded through its tag means it already exists.
-    /// An order tag also brings the item events of that order, so items are keyed by the store each event carries.
-    /// A sold item has no entry: it left its store.
+    /// The order only has to be new, so its creation is the only event read through its tag.
+    /// Items are keyed by the store each event carries. A sold item has no entry: it left its store.
     /// </summary>
     public sealed record State(bool OrderExists, ImmutableDictionary<(StoreId Store, ItemId Item), ItemState> Items) : IDeciderState<State, Event>
     {
@@ -42,15 +41,18 @@ public class CreateTransferOrderDecider(CreateTransferOrder command) : IDecider<
             ItemReceived received => WithStatus(received.StoreId, received.ItemId, ItemStatus.Available),
         };
 
-        // An order tag can bring an item's event without its ItemBought. Such an item isn't one of the command's, so it is ignored.
+        // Items are only read through their own tag, which brings their whole life, so the ItemBought was applied before.
         private State WithStatus(StoreId storeId, ItemId itemId, ItemStatus status) =>
-            Items.TryGetValue((storeId, itemId), out var item)
-                ? this with { Items = Items.SetItem((storeId, itemId), item with { Status = status }) }
-                : this;
+            this with { Items = Items.SetItem((storeId, itemId), Items[(storeId, itemId)] with { Status = status }) };
     }
 
-    public IReadOnlyList<EventStore.Tag> BuildQuery() =>
-        [Tags.TransferOrder(command.To, command.OrderId), ..command.Items.Select(itemId => Tags.Item(command.From, itemId))];
+    public IReadOnlyList<EventStore.QueryItem> BuildQuery() =>
+    [
+        new([Tags.TransferOrder(command.To, command.OrderId)], [typeof(TransferOrderCreated)]),
+        ..command.Items.Select(itemId => new EventStore.QueryItem(
+            [Tags.Item(command.From, itemId)],
+            [typeof(ItemBought), typeof(ItemReserved), typeof(ItemReleased), typeof(ItemSold), typeof(ItemReceived)])),
+    ];
 
     public IEnumerable<EventStore.EventToSave<IEvent>> Decide(State state)
     {

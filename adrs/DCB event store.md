@@ -19,3 +19,6 @@ After some experiments, I've abandoned it because of several issues:
 
 It doesn't contain ``sequence_number`` and is closer to DCB as described in [dcb.events](https://dcb.events).  
 This way, it allows concurrent commands on the same stream, I managed to handle atomicity with Postgresql.
+
+A query follows the [specification](https://dcb.events/specification/): it is a list of items combined with OR, and an item matches the events that have **one of** its types and **all** of its tags.  
+One difference: each item needs at least one tag, because the tenant is stored on the tags and is used to lock.

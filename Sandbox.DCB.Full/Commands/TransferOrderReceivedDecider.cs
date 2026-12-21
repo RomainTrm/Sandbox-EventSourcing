@@ -27,7 +27,7 @@ public class TransferOrderReceivedDecider(TransferOrderReceived command) : IDeci
         };
     }
 
-    public IReadOnlyList<EventStore.Tag> BuildQuery() => [Tags.TransferOrder(command.StoreId, command.OrderId)];
+    public IReadOnlyList<EventStore.QueryItem> BuildQuery() => [new([Tags.TransferOrder(command.StoreId, command.OrderId)], [])];
 
     public IEnumerable<EventStore.EventToSave<IEvent>> Decide(State state)
     {

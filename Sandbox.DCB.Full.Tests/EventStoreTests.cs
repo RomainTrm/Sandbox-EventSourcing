@@ -29,8 +29,11 @@ public class EventStoreTests : IAsyncLifetime
 
     private static string NewTenant() => $"tenant-{Guid.NewGuid()}";
     private Tag NewTag(string name = TagName, string? id = null, string? tenant = null) => new(tenant ?? _tenant, name, id ?? Guid.NewGuid().ToString());
-    private static Query AnyType(params Tag[] tags) => new([..tags], []);
-    private static Query OfTypes(Tag[] tags, params Type[] types) => new([..tags], [..types]);
+    /// <summary>Events of any type carrying any of the tags: one query item per tag.</summary>
+    private static Query AnyType(params Tag[] tags) => OfTypes(tags);
+    private static Query OfTypes(Tag[] tags, params Type[] types) => new(tags.Select(tag => new QueryItem([tag], [..types])).ToList());
+    /// <summary>Events of any type carrying all of the tags: a single query item.</summary>
+    private static Query AllOf(params Tag[] tags) => new([new QueryItem([..tags], [])]);
     private static EventToSave<TestEvent> On(TestEvent evt, params Tag[] tags) => new(evt, [..tags]);
 
     private Task<LoadResult<TestEvent>> Load(Query query) => _store.LoadEvents<TestEvent>(query);
@@ -113,6 +116,78 @@ public class EventStoreTests : IAsyncLifetime
         var result = await Load(AnyType(from, to));
 
         Assert.Equal([new ItemTransferred(from.Id, to.Id)], result.Events);
+    }
+
+    [Fact]
+    public async Task LoadEvents_ItemWithSeveralTags_MatchesOnlyEventsCarryingAllOfThem()
+    {
+        var first = NewTag();
+        var second = NewTag();
+        var extra = NewTag();
+        await Append(AnyType(first, second),
+            On(new ItemAdded("only first"), first),
+            On(new ItemAdded("only second"), second),
+            On(new ItemAdded("both"), first, second),
+            On(new ItemAdded("both and extra"), first, second, extra),
+            On(new ItemAdded("first and extra"), first, extra));
+
+        var result = await Load(AllOf(first, second));
+
+        Assert.Equal([new ItemAdded("both"), new ItemAdded("both and extra")], result.Events);
+    }
+
+    [Fact]
+    public async Task LoadEvents_ItemListingATagTwice_CountsItOnce()
+    {
+        var tag = NewTag();
+        await Append(AnyType(tag), On(new ItemAdded("apple"), tag));
+
+        Assert.Equal([new ItemAdded("apple")], (await Load(AllOf(tag, tag))).Events);
+    }
+
+    [Fact]
+    public async Task LoadEvents_ItemWithTagsOfSeveralTenants_MatchesOnlyEventsCarryingAllOfThem()
+    {
+        var source = NewTag();
+        var target = source with { Tenant = NewTenant() };
+        await Append(AnyType(source, target),
+            On(new ItemAdded("from"), source),
+            On(new ItemTransferred(source.Id, target.Id), source, target),
+            On(new ItemAdded("to"), target));
+
+        Assert.Equal([new ItemTransferred(source.Id, target.Id)], (await Load(AllOf(source, target))).Events);
+    }
+
+    [Fact]
+    public async Task LoadEvents_SeveralItems_PairsTypesWithTheTagsOfTheirItem()
+    {
+        var first = NewTag();
+        var second = NewTag();
+        await Append(AnyType(first, second),
+            On(new ItemAdded("first"), first),
+            On(new ItemRemoved("first"), first),
+            On(new ItemAdded("second"), second),
+            On(new ItemRemoved("second"), second));
+
+        var result = await Load(new Query([new([first], [typeof(ItemAdded)]), new([second], [typeof(ItemRemoved)])]));
+
+        Assert.Equal([new ItemAdded("first"), new ItemRemoved("second")], result.Events);
+    }
+
+    [Fact]
+    public async Task LoadEvents_ItemWithoutTypes_IsNotRestrictedByTheTypesOfAnotherItem()
+    {
+        var first = NewTag();
+        var second = NewTag();
+        await Append(AnyType(first, second),
+            On(new ItemAdded("first"), first),
+            On(new ItemRemoved("first"), first),
+            On(new ItemAdded("second"), second),
+            On(new ItemRemoved("second"), second));
+
+        var result = await Load(new Query([new([first], [typeof(ItemAdded)]), new([second], [])]));
+
+        Assert.Equal([new ItemAdded("first"), new ItemAdded("second"), new ItemRemoved("second")], result.Events);
     }
 
     [Fact]
@@ -263,6 +338,31 @@ public class EventStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task SaveEvents_EventCarryingOnlySomeTagsOfTheItemAppendedMeanwhile_DoesNotInvalidatePointer()
+    {
+        var first = NewTag();
+        var second = NewTag();
+        var loaded = await Load(AllOf(first, second));
+        await Append(AnyType(first), On(new ItemAdded("pear"), first));
+
+        await _store.SaveEvents(AllOf(first, second), loaded.Pointer, [On(new ItemAdded("apple"), first, second)]);
+
+        Assert.Equal([new ItemAdded("apple")], (await Load(AllOf(first, second))).Events);
+    }
+
+    [Fact]
+    public async Task SaveEvents_EventCarryingAllTagsOfTheItemAppendedMeanwhile_Throws()
+    {
+        var first = NewTag();
+        var second = NewTag();
+        var stale = await Load(AllOf(first, second));
+        await Append(AnyType(first), On(new ItemAdded("pear"), first, second));
+
+        await Assert.ThrowsAsync<AppendConditionFailedException>(() =>
+            _store.SaveEvents(AllOf(first, second), stale.Pointer, [On(new ItemAdded("apple"), first, second)]));
+    }
+
+    [Fact]
     public async Task SaveEvents_WithLatestPointer_Succeeds()
     {
         var tag = NewTag();
@@ -277,18 +377,28 @@ public class EventStoreTests : IAsyncLifetime
     // --- Validation ---
 
     [Fact]
-    public async Task LoadEvents_QueryWithoutTags_ThrowsArgumentException()
+    public async Task LoadEvents_QueryWithoutItems_ThrowsArgumentException()
     {
         await Assert.ThrowsAsync<ArgumentException>(() => Load(AnyType()));
     }
 
     [Fact]
-    public async Task SaveEvents_QueryWithoutTags_ThrowsArgumentException()
+    public async Task SaveEvents_QueryWithoutItems_ThrowsArgumentException()
     {
         var tag = NewTag();
 
         await Assert.ThrowsAsync<ArgumentException>(() =>
             _store.SaveEvents(AnyType(), 0, [On(new ItemAdded("apple"), tag)]));
+    }
+
+    [Fact]
+    public async Task QueryWithAnItemWithoutTags_ThrowsArgumentException()
+    {
+        var tag = NewTag();
+        var query = new Query([new([tag], []), new([], [typeof(ItemAdded)])]);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => Load(query));
+        await Assert.ThrowsAsync<ArgumentException>(() => _store.SaveEvents(query, 0, [On(new ItemAdded("apple"), tag)]));
     }
 
     [Fact]

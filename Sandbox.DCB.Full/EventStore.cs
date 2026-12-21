@@ -45,8 +45,11 @@ public class EventStore(INotTransactionConnection connection, EventBus eventBus)
     /// <summary>Identifies an event stream inside a tenant, e.g. ("store1", "item", "42"). A query or an event can span tenants.</summary>
     public record Tag(string Tenant, string Name, string Id);
 
-    /// <summary>Matches events whose type is one of <see cref="Types"/> (any type when empty) and that carry any of <see cref="Tags"/>.</summary>
-    public record Query(List<Tag> Tags, List<Type> Types);
+    /// <summary>Matches events whose type is one of <see cref="Types"/> (any type when empty) and that carry all of <see cref="Tags"/>.</summary>
+    public record QueryItem(List<Tag> Tags, List<Type> Types);
+
+    /// <summary>Matches events that match any of <see cref="Items"/>.</summary>
+    public record Query(List<QueryItem> Items);
 
     /// <summary>The matching events ordered by id, and the id of the last one (0 when none match).</summary>
     public record LoadResult<TEvent>(List<TEvent> Events, int Pointer);
@@ -56,29 +59,52 @@ public class EventStore(INotTransactionConnection connection, EventBus eventBus)
 
     private sealed record Row(int Id, string Data);
 
-    /// <summary>Filter on <c>dcb_events_full e</c> shared by the load and the append-condition check.</summary>
+    /// <summary>
+    /// Filter on <c>dcb_events_full e</c> shared by the load and the append-condition check.
+    /// An event matches a query item when it has as many of the item's tags as the item lists: a tag is flagged at most
+    /// once per event (unique index), and <see cref="QueryParameters"/> removes an item's duplicated tags.
+    /// </summary>
     private const string MatchesQuery = """
-        EXISTS (
-            SELECT 1 FROM dcb_flags_full f
-            WHERE f.event_id = e.id
-              AND (f.database, f.aggregate_name, f.aggregate_id) IN (SELECT * FROM unnest(@databases, @names, @ids))
+        e.id IN (
+            SELECT f.event_id
+            FROM unnest(@items, @tagCounts, @databases, @names, @ids) AS t(item, tag_count, database, name, id)
+            JOIN dcb_flags_full f ON f.database = t.database AND f.aggregate_name = t.name AND f.aggregate_id = t.id
+            JOIN dcb_events_full candidate ON candidate.id = f.event_id
+            WHERE NOT EXISTS (SELECT 1 FROM unnest(@typeItems) AS i(item) WHERE i.item = t.item)
+               OR EXISTS (
+                    SELECT 1 FROM unnest(@typeItems, @types) AS i(item, type)
+                    WHERE i.item = t.item AND i.type = candidate.event_type
+               )
+            GROUP BY t.item, t.tag_count, f.event_id
+            HAVING COUNT(*) = t.tag_count
         )
-        AND (cardinality(@types) = 0 OR e.event_type = ANY(@types))
         """;
 
     private static Dictionary<string, object> QueryParameters(Query query)
     {
-        if (query.Tags.Count == 0)
-            throw new ArgumentException("A query needs at least one tag.", nameof(query));
+        if (query.Items.Count == 0)
+            throw new ArgumentException("A query needs at least one item.", nameof(query));
+        if (query.Items.Any(item => item.Tags.Count == 0))
+            throw new ArgumentException("Every query item needs at least one tag: the tenant is stored on the tags.", nameof(query));
 
-        var tags = query.Tags.Distinct().ToList();
+        // One row per (item, tag) and one per (item, type). Both refer to an item by its position in the query.
+        var tags = query.Items
+            .Select((item, index) => (Index: index, Tags: item.Tags.Distinct().ToList()))
+            .SelectMany(item => item.Tags.Select(tag => (Item: item.Index, TagCount: item.Tags.Count, Tag: tag)))
+            .ToList();
+        var types = query.Items
+            .SelectMany((item, index) => item.Types.Select(type => (Item: index, Type: type.Name)))
+            .ToList();
         return new Dictionary<string, object>
         {
             // Npgsql takes arrays natively, so Dapper sends each one as a single text[] parameter.
-            { "databases", tags.Select(tag => tag.Tenant).ToArray() },
-            { "names", tags.Select(tag => tag.Name).ToArray() },
-            { "ids", tags.Select(tag => tag.Id).ToArray() },
-            { "types", query.Types.Select(type => type.Name).Distinct().ToArray() },
+            { "items", tags.Select(row => row.Item).ToArray() },
+            { "tagCounts", tags.Select(row => row.TagCount).ToArray() },
+            { "databases", tags.Select(row => row.Tag.Tenant).ToArray() },
+            { "names", tags.Select(row => row.Tag.Name).ToArray() },
+            { "ids", tags.Select(row => row.Tag.Id).ToArray() },
+            { "typeItems", types.Select(row => row.Item).ToArray() },
+            { "types", types.Select(row => row.Type).ToArray() },
         };
     }
 
@@ -120,7 +146,7 @@ public class EventStore(INotTransactionConnection connection, EventBus eventBus)
             .ToList();
 
         // Every tenant the query reads or the events are written to, in a fixed order so two saves can't deadlock.
-        var tenants = query.Tags.Concat(events.SelectMany(evt => evt.Tags))
+        var tenants = query.Items.SelectMany(item => item.Tags).Concat(events.SelectMany(evt => evt.Tags))
             .Select(tag => tag.Tenant)
             .Distinct()
             .Order(StringComparer.Ordinal)
