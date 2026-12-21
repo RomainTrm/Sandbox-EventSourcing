@@ -35,7 +35,12 @@ public class AcceptTransferOrderDecider(AcceptTransferOrder command, IItemIdFact
         };
     }
 
-    public IReadOnlyList<EventStore.QueryItem> BuildQuery() => [new([Tags.TransferOrder(command.StoreId, command.OrderId)], [])];
+    public IReadOnlyList<EventStore.QueryItem> BuildQuery() =>
+    [
+        new(
+            [Tags.TransferOrder(command.StoreId, command.OrderId)],
+            [typeof(TransferOrderCreated), typeof(TransferOrderCancelled), typeof(TransferOrderAccepted), typeof(ItemReserved)]),
+    ];
 
     public IEnumerable<EventStore.EventToSave<IEvent>> Decide(State state)
     {
