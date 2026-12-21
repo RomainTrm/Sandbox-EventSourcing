@@ -35,7 +35,10 @@ Add new migrations scripts in ``Sandbox.Updater\Migrations`` then declare them i
 Update database schema by executing ``Sandbox.Updater``.  
 Explore database on [adminer](http://127.0.0.1:8381/?pgsql=postgres&username=postgres) with ``postgres`` as a password.  
 
-## Temporary notes
+## Thoughts and notes
 
 - On DCB, is there a way to factorize and compose states? This way when a new ``event`` is introduced, it may update all impacted deciders at once.
 - On DCB, a query item is an AND on tags. Find a use case to highlight this requirement: no command needs an item with several tags yet.
+- DCB requires to know what events are required for every decider:
+  - Adding a new event may require to go through all existing deciders to decide if it is required.
+  - A missing event on a decider can result in a bad decision. With traditional aggregates, requesting a stream ensure the presence of the event.
